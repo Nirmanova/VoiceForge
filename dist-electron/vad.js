@@ -42,7 +42,6 @@ const path = __importStar(require("path"));
 const utils_1 = require("./utils");
 const SILENCE_MS = 1500;
 const MIN_RECORDING_MS = 500;
-const SPEECH_THRESHOLD = 0.02;
 const CHECK_INTERVAL_MS = 100;
 let vadWindow = null;
 let active = false;
@@ -50,7 +49,8 @@ let speechStartTime = 0;
 function getVadPreloadPath() {
     return path.join(__dirname, "vad-preload.js");
 }
-function getVadDataUrl() {
+function getVadDataUrl(sensitivity) {
+    const threshold = sensitivity * 0.05;
     const html = `
 <!DOCTYPE html>
 <html>
@@ -67,7 +67,7 @@ function getVadDataUrl() {
   let intervalId = null;
   const SILENCE_MS = ${SILENCE_MS};
   const MIN_MS = ${MIN_RECORDING_MS};
-  const THRESHOLD = ${SPEECH_THRESHOLD};
+  const THRESHOLD = ${threshold};
   const CHECK_MS = ${CHECK_INTERVAL_MS};
 
   function stop() {
@@ -81,28 +81,29 @@ function getVadDataUrl() {
     started = false;
   }
 
-  window.vadStart = function(deviceId) {
+  window.vadStart = function(deviceId, sens) {
     stop();
-    const constraints = deviceId ? { audio: { deviceId: { exact: deviceId } } } : { audio: true };
+    var thr = (typeof sens === 'number') ? sens * 0.05 : THRESHOLD;
+    var constraints = deviceId ? { audio: { deviceId: { exact: deviceId } } } : { audio: true };
     navigator.mediaDevices.getUserMedia(constraints).then(function(s) {
       stream = s;
       audioContext = new (window.AudioContext || window.webkitAudioContext)();
-      const src = audioContext.createMediaStreamSource(stream);
+      var src = audioContext.createMediaStreamSource(stream);
       analyser = audioContext.createAnalyser();
       analyser.fftSize = 256;
       analyser.smoothingTimeConstant = 0.8;
       src.connect(analyser);
-      const data = new Uint8Array(analyser.frequencyBinCount);
+      var data = new Uint8Array(analyser.frequencyBinCount);
       lastLoudAt = 0;
       started = false;
       intervalId = setInterval(function() {
         if (!analyser) return;
         analyser.getByteFrequencyData(data);
-        let sum = 0;
-        for (let i = 0; i < data.length; i++) sum += data[i];
-        const avg = sum / data.length / 255;
-        const now = Date.now();
-        if (avg > THRESHOLD) {
+        var sum = 0;
+        for (var i = 0; i < data.length; i++) sum += data[i];
+        var avg = sum / data.length / 255;
+        var now = Date.now();
+        if (avg > thr) {
           lastLoudAt = now;
           if (!started) {
             started = true;
@@ -130,9 +131,9 @@ function getVadDataUrl() {
 `;
     return "data:text/html;charset=utf-8," + encodeURIComponent(html);
 }
-function startVAD(micDeviceId) {
+function startVAD(micDeviceId, sensitivity = 0.5) {
     if (vadWindow && !vadWindow.isDestroyed()) {
-        vadWindow.webContents.send("vad:run", micDeviceId);
+        vadWindow.webContents.executeJavaScript(`window.vadStart(${micDeviceId ? JSON.stringify(micDeviceId) : "null"}, ${sensitivity})`).catch((e) => (0, utils_1.logger)("error", "VAD restart failed", e));
         active = true;
         return Promise.resolve();
     }
@@ -146,11 +147,11 @@ function startVAD(micDeviceId) {
             preload: getVadPreloadPath(),
         },
     });
-    vadWindow.loadURL(getVadDataUrl());
+    vadWindow.loadURL(getVadDataUrl(sensitivity));
     active = true;
     return new Promise((resolve) => {
         vadWindow.webContents.once("did-finish-load", () => {
-            vadWindow.webContents.executeJavaScript(`window.vadStart(${micDeviceId ? JSON.stringify(micDeviceId) : ""})`).then(resolve).catch((e) => {
+            vadWindow.webContents.executeJavaScript(`window.vadStart(${micDeviceId ? JSON.stringify(micDeviceId) : "null"}, ${sensitivity})`).then(resolve).catch((e) => {
                 (0, utils_1.logger)("error", "VAD start failed", e);
                 active = false;
                 resolve();
@@ -158,11 +159,16 @@ function startVAD(micDeviceId) {
         });
     });
 }
-function stopVAD() {
+async function stopVAD() {
     active = false;
     if (vadWindow && !vadWindow.isDestroyed()) {
-        vadWindow.webContents.executeJavaScript("window.vadStop && window.vadStop()").catch(() => { });
-        vadWindow.close();
+        try {
+            await vadWindow.webContents.executeJavaScript("window.vadStop && window.vadStop()");
+            await new Promise((r) => setTimeout(r, 150));
+        }
+        catch { /* ignore */ }
+        if (!vadWindow.isDestroyed())
+            vadWindow.close();
     }
     vadWindow = null;
 }

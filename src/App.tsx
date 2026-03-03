@@ -106,6 +106,22 @@ function App() {
     }
   };
 
+  if (backendStatus === "checking") {
+    return (
+      <div style={{
+        background: "#0a0a0f", color: "#e4e4e7",
+        minHeight: "100vh", display: "flex",
+        alignItems: "center", justifyContent: "center",
+        flexDirection: "column", gap: "16px"
+      }}>
+        <div className="loading-spinner" />
+        <p style={{ fontSize: "14px", color: "#71717a" }}>
+          Starting VoiceForge...
+        </p>
+      </div>
+    );
+  }
+
   return (
     <ErrorBoundary>
       <TooltipProvider>

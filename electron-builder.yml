@@ -14,10 +14,10 @@ files:
   - package.json
 
 extraResources:
-  - from: dist-backend/
-    to: backend/
+  - from: dist-backend/VoiceForge-Backend/
+    to: backend/VoiceForge-Backend/
     filter:
-      - "VoiceForge-Backend.exe"
+      - "**/*"
 
 win:
   target:
@@ -25,9 +25,8 @@ win:
       arch: [x64]
   icon: build/icon.ico
   requestedExecutionLevel: asInvoker
-  # Code signing (optional): set env WIN_CSC_LINK to path to .pfx and WIN_CSC_KEY_PASSWORD to password
-  certificateFile: "${env.WIN_CSC_LINK}"
-  certificatePassword: "${env.WIN_CSC_KEY_PASSWORD}"
+  # Code signing: set WIN_CSC_LINK and WIN_CSC_KEY_PASSWORD
+  # env vars before running dist — electron-builder auto-detects them.
   signingHashAlgorithms: ["sha256"]
   signDlls: false
 

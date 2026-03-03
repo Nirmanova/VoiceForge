@@ -99,6 +99,9 @@ if os.path.isdir(dist_dir):
 
     @app.get("/{path:path}")
     async def serve_spa(path: str):
+        if path.startswith("api/"):
+            from fastapi import HTTPException
+            raise HTTPException(status_code=404, detail="Not found")
         index_path = os.path.join(dist_dir, "index.html")
         return FileResponse(index_path)
 

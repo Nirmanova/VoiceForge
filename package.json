@@ -1,12 +1,12 @@
 {
   "name": "voiceforge-desktop",
   "private": true,
-  "version": "1.0.0",
+  "version": "2.0.0",
   "main": "dist-electron/main.js",
   "scripts": {
     "dev": "concurrently \"npm run dev:vite\" \"wait-on http://localhost:5000 && npm run build:electron && npm run dev:electron\"",
     "dev:vite": "vite --port 5000",
-    "dev:electron": "cross-env NODE_ENV=development SKIP_BACKEND=true electron .",
+    "dev:electron": "cross-env NODE_ENV=development electron .",
     "build": "npm run build:vite && npm run build:electron",
     "build:vite": "vite build",
     "build:electron": "tsc -p tsconfig.electron.json",
@@ -14,6 +14,7 @@
     "dist": "npm run build && electron-builder",
     "dist:win": "npm run build && electron-builder --win",
     "dist:full": "npm run build:backend && npm run build && electron-builder --win",
+    "postinstall": "electron-builder install-app-deps",
     "lint": "eslint . --ext ts,tsx --report-unused-disable-directives --max-warnings 0",
     "preview": "vite preview"
   },
@@ -24,7 +25,20 @@
     "sql.js": "^1.14.0",
     "keytar": "^7.9.0",
     "@nut-tree-fork/nut-js": "^4.2.0",
-    "electron-updater": "^6.3.9"
+    "electron-updater": "^6.3.9",
+    "zustand": "^5.0.0",
+    "sonner": "^1.7.0",
+    "lucide-react": "^0.460.0",
+    "clsx": "^2.1.0",
+    "tailwind-merge": "^2.6.0",
+    "@radix-ui/react-label": "^2.1.0",
+    "@radix-ui/react-separator": "^1.1.0",
+    "@radix-ui/react-dialog": "^1.1.0",
+    "@radix-ui/react-scroll-area": "^1.2.0",
+    "@radix-ui/react-slider": "^1.2.0",
+    "@radix-ui/react-switch": "^1.1.0",
+    "@radix-ui/react-tabs": "^1.1.0",
+    "@radix-ui/react-tooltip": "^1.1.0"
   },
   "devDependencies": {
     "@types/react": "^18.2.64",

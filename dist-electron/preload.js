@@ -46,6 +46,7 @@ electron_1.contextBridge.exposeInMainWorld("electronAPI", {
     showNotification: (title, body) => electron_1.ipcRenderer.invoke("notification:show", title, body),
     startVAD: (deviceId) => electron_1.ipcRenderer.invoke("vad:start", deviceId),
     stopVAD: () => electron_1.ipcRenderer.invoke("vad:stop"),
+    saveAudioFile: (buffer, filename) => electron_1.ipcRenderer.invoke("fs:save-audio", buffer, filename),
     checkForUpdates: () => electron_1.ipcRenderer.invoke("updater:check"),
     downloadUpdate: () => electron_1.ipcRenderer.invoke("updater:download"),
     installUpdate: () => electron_1.ipcRenderer.invoke("updater:install"),

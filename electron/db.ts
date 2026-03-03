@@ -20,7 +20,7 @@ export interface HistoryEntry {
   stt_provider_b?: string | null;
   llm_provider?: string | null;
   duration_ms?: number | null;
-  audio_blob?: Buffer | null;
+  audio_file_path?: string | null;
   token_prompt?: number | null;
   token_completion?: number | null;
 }
@@ -34,12 +34,12 @@ function getDbPath(): string {
   return path.join(userData, "voiceforge.db");
 }
 
-function persist(): void {
+async function persist(): Promise<void> {
   if (!db || !dbPath) return;
   try {
     const data = db.export();
     const buffer = Buffer.from(data);
-    fs.writeFileSync(dbPath, buffer);
+    await fs.promises.writeFile(dbPath, buffer);
   } catch (e) {
     logger("error", "SQLite persist failed", e);
   }
@@ -68,13 +68,21 @@ export function initDb(): Promise<void> {
           stt_provider_b TEXT,
           llm_provider TEXT,
           duration_ms INTEGER,
-          audio_blob BLOB,
+          audio_file_path TEXT,
           token_prompt INTEGER,
           token_completion INTEGER
         )
       `);
       database.run("CREATE INDEX IF NOT EXISTS idx_history_created_at ON history(created_at DESC)");
-      persist();
+
+      // Migrate: add audio_file_path column if upgrading from old schema
+      try {
+        database.exec("SELECT audio_file_path FROM history LIMIT 0");
+      } catch {
+        try { database.run("ALTER TABLE history ADD COLUMN audio_file_path TEXT"); } catch { /* already exists */ }
+      }
+
+      await persist();
     } catch (e) {
       logger("error", "SQLite init failed (history will be disabled)", e);
       db = null;
@@ -88,7 +96,7 @@ function getDb(): SqlJsDatabase {
   return db;
 }
 
-export function addHistoryEntry(entry: HistoryEntry): number {
+export async function addHistoryEntry(entry: HistoryEntry): Promise<number> {
   if (!db) return 0;
   try {
     const database = getDb();
@@ -96,7 +104,7 @@ export function addHistoryEntry(entry: HistoryEntry): number {
       `INSERT INTO history (
         created_at, raw_transcript, processed_text, mode,
         stt_provider, stt_provider_b, llm_provider, duration_ms,
-        audio_blob, token_prompt, token_completion
+        audio_file_path, token_prompt, token_completion
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         entry.created_at,
@@ -107,14 +115,14 @@ export function addHistoryEntry(entry: HistoryEntry): number {
         entry.stt_provider_b ?? null,
         entry.llm_provider ?? null,
         entry.duration_ms ?? null,
-        entry.audio_blob ?? null,
+        entry.audio_file_path ?? null,
         entry.token_prompt ?? null,
         entry.token_completion ?? null,
       ]
     );
     const row = database.exec("SELECT last_insert_rowid() as id");
     const id = row.length > 0 && row[0].values.length > 0 ? (row[0].values[0][0] as number) : 0;
-    persist();
+    await persist();
     return id;
   } catch (e) {
     logger("error", "SQLite addHistoryEntry failed", e);
@@ -140,7 +148,7 @@ export function getHistory(limit: number): HistoryEntry[] {
       stt_provider_b: col("stt_provider_b"),
       llm_provider: col("llm_provider"),
       duration_ms: col("duration_ms"),
-      audio_blob: col("audio_blob"),
+      audio_file_path: col("audio_file_path"),
       token_prompt: col("token_prompt"),
       token_completion: col("token_completion"),
     };
@@ -154,7 +162,7 @@ export function getHistory(limit: number): HistoryEntry[] {
       stt_provider_b: row[idx.stt_provider_b] as string | null,
       llm_provider: row[idx.llm_provider] as string | null,
       duration_ms: row[idx.duration_ms] as number | null,
-      audio_blob: row[idx.audio_blob] as Buffer | null,
+      audio_file_path: idx.audio_file_path >= 0 ? (row[idx.audio_file_path] as string | null) : null,
       token_prompt: row[idx.token_prompt] as number | null,
       token_completion: row[idx.token_completion] as number | null,
     }));
@@ -164,23 +172,23 @@ export function getHistory(limit: number): HistoryEntry[] {
   }
 }
 
-export function deleteHistoryEntry(id: number): void {
+export async function deleteHistoryEntry(id: number): Promise<void> {
   if (!db) return;
   try {
     const database = getDb();
     database.run("DELETE FROM history WHERE id = ?", [id]);
-    persist();
+    await persist();
   } catch (e) {
     logger("error", "SQLite deleteHistoryEntry failed", e);
   }
 }
 
-export function clearHistory(): void {
+export async function clearHistory(): Promise<void> {
   if (!db) return;
   try {
     const database = getDb();
     database.run("DELETE FROM history");
-    persist();
+    await persist();
   } catch (e) {
     logger("error", "SQLite clearHistory failed", e);
   }
@@ -199,9 +207,9 @@ export function getHistoryCount(): number {
   }
 }
 
-export function closeDb(): void {
+export async function closeDb(): Promise<void> {
   if (db) {
-    persist();
+    await persist();
     db.close();
     db = null;
   }

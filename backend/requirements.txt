@@ -3,6 +3,7 @@ uvicorn==0.34.0
 python-multipart==0.0.19
 httpx==0.28.1
 pydub==0.25.1
+static-ffmpeg>=2.5
 
 # Audio enhancement (Task 2) — normalize, noise reduction, EQ boost
 numpy>=1.24.0

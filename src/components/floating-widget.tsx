@@ -177,6 +177,20 @@ export function FloatingWidget({ onOpenSettings }: FloatingWidgetProps) {
       timerRef.current = null;
     }
 
+    // Wait for MediaRecorder.onstop to fire and produce the blob (race-safe)
+    const blobReady = new Promise<Blob | null>((resolve) => {
+      if (audioRefs.mediaRecorder) {
+        audioRefs.mediaRecorder.onstop = () => {
+          const blob = new Blob(chunksRef.current, { type: "audio/webm" });
+          recStore.setAudioBlob(blob);
+          if (audioRefs.stream) audioRefs.stream.getTracks().forEach((t) => t.stop());
+          resolve(blob);
+        };
+      } else {
+        resolve(null);
+      }
+    });
+
     if (audioRefs.mediaRecorder && audioRefs.mediaRecorder.state !== "inactive") {
       audioRefs.mediaRecorder.stop();
     }
@@ -186,11 +200,20 @@ export function FloatingWidget({ onOpenSettings }: FloatingWidgetProps) {
     }
 
     audioRefs.analyserNode = null;
-
     _recordingMutex = false;
-    await new Promise((resolve) => setTimeout(resolve, 200));
 
-    const audioBlob = useRecordingStore.getState().audioBlob;
+    let audioBlob: Blob | null = null;
+    try {
+      audioBlob = await Promise.race([
+        blobReady,
+        new Promise<null>((_, reject) =>
+          setTimeout(() => reject(new Error("MediaRecorder timeout")), 5000)
+        ),
+      ]);
+    } catch {
+      audioBlob = useRecordingStore.getState().audioBlob;
+    }
+
     if (!audioBlob || audioBlob.size === 0) {
       recStore.setState("idle");
       if (isElectron()) electronAPI()?.hidePill?.();
@@ -710,14 +733,13 @@ export function FloatingWidget({ onOpenSettings }: FloatingWidgetProps) {
       };
     }
 
-    if (saveAudioInHistory && state.audioBlob) {
-      const reader = new FileReader();
-      reader.onload = () => {
-        entry.audioBlob = reader.result as string;
-        addHistory(entry);
-      };
-      reader.readAsDataURL(state.audioBlob);
-      return;
+    if (saveAudioInHistory && state.audioBlob && isElectron()) {
+      try {
+        const buf = await state.audioBlob.arrayBuffer();
+        const filename = `recording_${Date.now()}.webm`;
+        const filePath = await electronAPI()?.saveAudioFile(buf, filename);
+        if (filePath) (entry as any).audio_file_path = filePath;
+      } catch { /* non-fatal */ }
     }
 
     addHistory(entry);

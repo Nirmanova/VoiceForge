@@ -1,7 +1,7 @@
-import { app, BrowserWindow, session, ipcMain } from "electron";
+import { app, BrowserWindow, session, ipcMain, desktopCapturer } from "electron";
 import * as path from "path";
 import Store from "electron-store";
-import { startBackend, waitForBackend, stopBackend, discoverBackendPort, startBackendIfNotRunning } from "./backend";
+import { startBackend, waitForBackend, stopBackend } from "./backend";
 import { createTray, setMainWindowRef as setTrayMainRef, setIsRecordingRef as setTrayRecordingRef, setCheckForUpdatesRef, refreshTrayRecordingState } from "./tray";
 import {
   registerHotkeys,
@@ -146,44 +146,16 @@ app.on("before-quit", () => {
 app.whenReady().then(async () => {
   setupCsp();
 
-  if (process.env.SKIP_BACKEND !== "true") {
-    try {
-      await startBackend();
-      const ready = await waitForBackend(30000);
-      if (!ready) {
-        showBackendErrorDialog();
-        return;
-      }
-    } catch (err) {
+  try {
+    await startBackend();
+    const ready = await waitForBackend(30000);
+    if (!ready) {
       showBackendErrorDialog();
       return;
     }
-  } else {
-    // Backend started externally (.bat or manual): wait up to 15s for it on 8000/8001/8002
-    const skipWaitMs = 15000;
-    const skipIntervalMs = 500;
-    const skipDeadline = Date.now() + skipWaitMs;
-    let backendUp = false;
-    while (Date.now() < skipDeadline) {
-      const port = await discoverBackendPort();
-      try {
-        const res = await fetch(`http://127.0.0.1:${port}/api/health`, {
-          method: "GET",
-          signal: AbortSignal.timeout(500),
-        });
-        if (res.ok) {
-          backendUp = true;
-          break;
-        }
-      } catch {
-        // not ready yet
-      }
-      await new Promise((r) => setTimeout(r, skipIntervalMs));
-    }
-    // If still not up and we're in dev (not packaged), start the backend ourselves so "npm run dev" works without .bat
-    if (!backendUp && (await startBackendIfNotRunning())) {
-      await waitForBackend(20000);
-    }
+  } catch (err) {
+    showBackendErrorDialog();
+    return;
   }
 
   await initDb();
@@ -223,6 +195,15 @@ app.whenReady().then(async () => {
     setupUpdater();
     setCheckForUpdatesRef(checkForUpdates);
   }
+
+  // Electron 30+ requires explicit permission for screen capture (OCR context)
+  session.defaultSession.setDisplayMediaRequestHandler(
+    (_request, callback) => {
+      desktopCapturer.getSources({ types: ["screen"] }).then((sources) => {
+        callback({ video: sources[0], audio: "loopback" });
+      }).catch(() => callback({}));
+    }
+  );
 
   mainWindow.show();
   mainWindow.focus();

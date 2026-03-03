@@ -16,7 +16,7 @@ try {
 } catch {
   keytar = null;
 }
-import { getBackendPort, getBackendPortAsync } from "./backend";
+import { getBackendPort } from "./backend";
 import {
   registerHotkeys,
   setHotkeySettings,
@@ -36,6 +36,7 @@ import {
   HistoryEntry,
 } from "./db";
 import { startVAD, stopVAD } from "./vad";
+import { saveAudioFile } from "./fs-utils";
 import { checkForUpdates, downloadUpdate, installUpdate, getUpdateChannel, setUpdateChannel } from "./updater";
 import { sleep, logger } from "./utils";
 
@@ -76,7 +77,7 @@ function getIconPath(): string {
 export function registerIpcHandlers(): void {
   ipcMain.handle("app:get-version", () => app.getVersion());
 
-  ipcMain.handle("app:get-backend-port", () => getBackendPortAsync());
+  ipcMain.handle("app:get-backend-port", () => getBackendPort());
 
   ipcMain.handle("app:quit", () => {
     (global as unknown as { isQuitting?: boolean }).isQuitting = true;
@@ -194,9 +195,9 @@ export function registerIpcHandlers(): void {
 
   ipcMain.on("pill:close-requested", () => hidePill());
 
-  ipcMain.handle("db:history-add", (_e, entry: HistoryEntry) => {
+  ipcMain.handle("db:history-add", async (_e, entry: HistoryEntry) => {
     try {
-      return addHistoryEntry(entry);
+      return await addHistoryEntry(entry);
     } catch (err) {
       logger("error", "db:history-add failed", err);
       throw err;
@@ -205,9 +206,9 @@ export function registerIpcHandlers(): void {
 
   ipcMain.handle("db:history-get", (_e, limit: number) => getHistory(limit ?? 100));
 
-  ipcMain.handle("db:history-clear", () => clearHistory());
+  ipcMain.handle("db:history-clear", async () => { await clearHistory(); });
 
-  ipcMain.handle("db:history-delete", (_e, id: number) => deleteHistoryEntry(id));
+  ipcMain.handle("db:history-delete", async (_e, id: number) => { await deleteHistoryEntry(id); });
 
   ipcMain.handle("settings:get", (_e, key?: string) => {
     if (key == null) return settingsStore.store;
@@ -234,11 +235,11 @@ export function registerIpcHandlers(): void {
     }
   });
 
-  ipcMain.handle("vad:start", async (_e, deviceId?: string) => {
-    await startVAD(deviceId);
+  ipcMain.handle("vad:start", async (_e, deviceId?: string, sensitivity?: number) => {
+    await startVAD(deviceId, sensitivity ?? 0.5);
   });
 
-  ipcMain.handle("vad:stop", () => stopVAD());
+  ipcMain.handle("vad:stop", async () => { await stopVAD(); });
 
   ipcMain.handle("updater:check", () => checkForUpdates());
 
@@ -261,6 +262,10 @@ export function registerIpcHandlers(): void {
   ipcMain.handle("context:update-settings", (_e, settings: { enabled: boolean; level: string }) => {
     _contextEnabled = settings.enabled;
     _contextLevel = settings.level;
+  });
+
+  ipcMain.handle("fs:save-audio", async (_e, buffer: ArrayBuffer, filename: string) => {
+    return saveAudioFile(Buffer.from(buffer), filename);
   });
 
   ipcMain.on("vad:speech-start", () => {

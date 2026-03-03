@@ -58,6 +58,7 @@ const foreground_window_1 = require("./foreground-window");
 const context_1 = require("./context");
 const db_1 = require("./db");
 const vad_1 = require("./vad");
+const fs_utils_1 = require("./fs-utils");
 const updater_1 = require("./updater");
 const utils_1 = require("./utils");
 const KEYCHAIN_SERVICE = "VoiceForge";
@@ -87,7 +88,7 @@ function getIconPath() {
 }
 function registerIpcHandlers() {
     electron_1.ipcMain.handle("app:get-version", () => electron_1.app.getVersion());
-    electron_1.ipcMain.handle("app:get-backend-port", () => (0, backend_1.getBackendPortAsync)());
+    electron_1.ipcMain.handle("app:get-backend-port", () => (0, backend_1.getBackendPort)());
     electron_1.ipcMain.handle("app:quit", () => {
         global.isQuitting = true;
         electron_1.app.quit();
@@ -200,9 +201,9 @@ function registerIpcHandlers() {
     });
     electron_1.ipcMain.handle("pill:hide", () => (0, pill_1.hidePill)());
     electron_1.ipcMain.on("pill:close-requested", () => (0, pill_1.hidePill)());
-    electron_1.ipcMain.handle("db:history-add", (_e, entry) => {
+    electron_1.ipcMain.handle("db:history-add", async (_e, entry) => {
         try {
-            return (0, db_1.addHistoryEntry)(entry);
+            return await (0, db_1.addHistoryEntry)(entry);
         }
         catch (err) {
             (0, utils_1.logger)("error", "db:history-add failed", err);
@@ -210,8 +211,8 @@ function registerIpcHandlers() {
         }
     });
     electron_1.ipcMain.handle("db:history-get", (_e, limit) => (0, db_1.getHistory)(limit ?? 100));
-    electron_1.ipcMain.handle("db:history-clear", () => (0, db_1.clearHistory)());
-    electron_1.ipcMain.handle("db:history-delete", (_e, id) => (0, db_1.deleteHistoryEntry)(id));
+    electron_1.ipcMain.handle("db:history-clear", async () => { await (0, db_1.clearHistory)(); });
+    electron_1.ipcMain.handle("db:history-delete", async (_e, id) => { await (0, db_1.deleteHistoryEntry)(id); });
     electron_1.ipcMain.handle("settings:get", (_e, key) => {
         if (key == null)
             return settingsStore.store;
@@ -233,10 +234,10 @@ function registerIpcHandlers() {
             new electron_1.Notification({ title, body, icon: getIconPath() }).show();
         }
     });
-    electron_1.ipcMain.handle("vad:start", async (_e, deviceId) => {
-        await (0, vad_1.startVAD)(deviceId);
+    electron_1.ipcMain.handle("vad:start", async (_e, deviceId, sensitivity) => {
+        await (0, vad_1.startVAD)(deviceId, sensitivity ?? 0.5);
     });
-    electron_1.ipcMain.handle("vad:stop", () => (0, vad_1.stopVAD)());
+    electron_1.ipcMain.handle("vad:stop", async () => { await (0, vad_1.stopVAD)(); });
     electron_1.ipcMain.handle("updater:check", () => (0, updater_1.checkForUpdates)());
     electron_1.ipcMain.handle("updater:download", () => (0, updater_1.downloadUpdate)());
     electron_1.ipcMain.handle("updater:install", () => (0, updater_1.installUpdate)());
@@ -251,6 +252,9 @@ function registerIpcHandlers() {
     electron_1.ipcMain.handle("context:update-settings", (_e, settings) => {
         _contextEnabled = settings.enabled;
         _contextLevel = settings.level;
+    });
+    electron_1.ipcMain.handle("fs:save-audio", async (_e, buffer, filename) => {
+        return (0, fs_utils_1.saveAudioFile)(Buffer.from(buffer), filename);
     });
     electron_1.ipcMain.on("vad:speech-start", () => {
         sendToRenderer("recording:start");

@@ -4,6 +4,7 @@ import asyncio
 
 async def request_with_retry(client: httpx.AsyncClient, method: str, url: str, max_retries: int = 3, **kwargs):
     last_exception = None
+    resp = None
 
     for attempt in range(max_retries):
         try:
@@ -32,4 +33,6 @@ async def request_with_retry(client: httpx.AsyncClient, method: str, url: str, m
 
     if last_exception:
         raise last_exception
-    return resp
+    if resp is not None:
+        return resp
+    raise Exception(f"All {max_retries} retries failed for {url}")

@@ -1,9 +1,9 @@
-import { spawn, ChildProcess } from "child_process";
+import { spawn, spawnSync, ChildProcess } from "child_process";
 import * as path from "path";
 import * as fs from "fs";
 import { app } from "electron";
 import Store from "electron-store";
-import { logger, sleep, retry } from "./utils";
+import { logger, sleep } from "./utils";
 
 const store = new Store<{ backendPort?: number }>({ name: "voiceforge-app" });
 const PORTS_TO_TRY = [8000, 8001, 8002];
@@ -40,6 +40,16 @@ async function isPortInUse(port: number): Promise<boolean> {
   }
 }
 
+function findPythonExe(): string {
+  for (const exe of ["python", "python3", "py"]) {
+    try {
+      const r = spawnSync(exe, ["--version"], { timeout: 3000 });
+      if (r.status === 0) return exe;
+    } catch { continue; }
+  }
+  throw new Error("Python not found. Install Python 3.9+ and add to system PATH.");
+}
+
 async function tryStartPythonBackend(port: number): Promise<ChildProcess> {
   const projectRoot = getProjectRoot();
   const backendDir = path.join(projectRoot, "backend");
@@ -47,20 +57,26 @@ async function tryStartPythonBackend(port: number): Promise<ChildProcess> {
   const logPath = path.join(getLogDir(), "backend.log");
   const logStream = fs.createWriteStream(logPath, { flags: "a" });
 
+  const tesseractDir = path.join(app.getAppPath(), "tesseract");
   const env = {
     ...process.env,
     PYTHONPATH: backendDir,
     PORT: String(port),
+    ...(fs.existsSync(tesseractDir) ? {
+      VOICEFORGE_TESSERACT_CMD: path.join(tesseractDir, "tesseract.exe"),
+      TESSDATA_PREFIX: path.join(tesseractDir, "tessdata"),
+    } : {}),
   };
 
-  const proc = spawn("python", [mainPy], {
+  const pythonExe = findPythonExe();
+  const proc = spawn(pythonExe, [mainPy], {
     cwd: projectRoot,
     env,
     stdio: ["ignore", "pipe", "pipe"],
   });
 
-  proc.stdout?.on("data", (chunk) => logStream.write(chunk));
-  proc.stderr?.on("data", (chunk) => logStream.write(chunk));
+  proc.stdout?.on("data", (chunk: Buffer) => logStream.write(chunk));
+  proc.stderr?.on("data", (chunk: Buffer) => logStream.write(chunk));
   proc.on("error", (err) => logger("error", "Backend process error", err));
   proc.on("exit", (code, signal) => {
     logger("info", "Backend process exited", { code, signal });
@@ -72,13 +88,18 @@ async function tryStartPythonBackend(port: number): Promise<ChildProcess> {
 
 function tryStartBundledBackend(port: number): ChildProcess {
   const resourcesPath = process.resourcesPath;
-  const backendExe = path.join(resourcesPath, "backend", "VoiceForge-Backend.exe");
+  const backendExe = path.join(resourcesPath, "backend", "VoiceForge-Backend", "VoiceForge-Backend.exe");
   const logPath = path.join(getLogDir(), "backend.log");
   const logStream = fs.createWriteStream(logPath, { flags: "a" });
 
+  const tesseractDir = path.join(resourcesPath, "tesseract");
   const env = {
     ...process.env,
     PORT: String(port),
+    ...(fs.existsSync(tesseractDir) ? {
+      VOICEFORGE_TESSERACT_CMD: path.join(tesseractDir, "tesseract.exe"),
+      TESSDATA_PREFIX: path.join(tesseractDir, "tessdata"),
+    } : {}),
   };
 
   const proc = spawn(backendExe, [], {
@@ -87,8 +108,8 @@ function tryStartBundledBackend(port: number): ChildProcess {
     stdio: ["ignore", "pipe", "pipe"],
   });
 
-  proc.stdout?.on("data", (chunk) => logStream.write(chunk));
-  proc.stderr?.on("data", (chunk) => logStream.write(chunk));
+  proc.stdout?.on("data", (chunk: Buffer) => logStream.write(chunk));
+  proc.stderr?.on("data", (chunk: Buffer) => logStream.write(chunk));
   proc.on("error", (err) => logger("error", "Backend process error", err));
   proc.on("exit", (code, signal) => {
     logger("info", "Backend process exited", { code, signal });
@@ -98,71 +119,16 @@ function tryStartBundledBackend(port: number): ChildProcess {
   return proc;
 }
 
-/** Probe 8000, 8001, 8002 and set currentPort to the first that responds. Used when SKIP_BACKEND (e.g. .bat or dev). */
-export async function discoverBackendPort(): Promise<number> {
-  for (const port of PORTS_TO_TRY) {
-    if (await isPortInUse(port)) {
-      currentPort = port;
-      store.set("backendPort", port);
-      return port;
-    }
-  }
-  currentPort = PORTS_TO_TRY[0];
-  store.set("backendPort", currentPort);
-  return currentPort;
-}
-
-const DISCOVERY_CACHE_MS = 2000;
-let lastDiscoveryTime = 0;
-let lastDiscoveredPort: number | null = null;
-
-/** When SKIP_BACKEND, run discovery (cached 2s) so renderer gets the port where backend is actually listening. */
-export async function getBackendPortAsync(): Promise<number> {
-  if (process.env.SKIP_BACKEND === "true") {
-    const now = Date.now();
-    if (now - lastDiscoveryTime > DISCOVERY_CACHE_MS || lastDiscoveredPort === null) {
-      lastDiscoveredPort = await discoverBackendPort();
-      lastDiscoveryTime = now;
-    }
-    return lastDiscoveredPort;
-  }
-  return getBackendPort();
-}
-
-/** When SKIP_BACKEND and not packaged, start Python backend if not already running (e.g. "npm run dev" without .bat). */
-export async function startBackendIfNotRunning(): Promise<boolean> {
-  if (process.env.SKIP_BACKEND !== "true" || app.isPackaged) return false;
-  for (const port of PORTS_TO_TRY) {
-    if (await isPortInUse(port)) {
-      currentPort = port;
-      store.set("backendPort", port);
-      return true;
-    }
-  }
-  for (const port of PORTS_TO_TRY) {
-    try {
-      backendProcess = await tryStartPythonBackend(port);
-      currentPort = port;
-      store.set("backendPort", port);
-      return true;
-    } catch (e) {
-      logger("warn", "Backend start failed for port " + port, e);
-    }
-  }
-  return false;
-}
-
+/**
+ * Starts the backend: first checks if one is already running on known ports,
+ * then tries to start one if not. Works for both dev (Python) and packaged (exe).
+ */
 export async function startBackend(): Promise<void> {
-  if (process.env.SKIP_BACKEND === "true") {
-    await discoverBackendPort();
-    return;
-  }
-
   for (const port of PORTS_TO_TRY) {
-    const alreadyUp = await isPortInUse(port);
-    if (alreadyUp) {
+    if (await isPortInUse(port)) {
       currentPort = port;
       store.set("backendPort", port);
+      logger("info", `Backend already running on port ${port}`);
       return;
     }
   }
@@ -176,6 +142,7 @@ export async function startBackend(): Promise<void> {
       }
       currentPort = port;
       store.set("backendPort", port);
+      logger("info", `Starting backend on port ${port}`);
       return;
     } catch (e) {
       logger("warn", "Backend start failed for port " + port, e);

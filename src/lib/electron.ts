@@ -27,7 +27,7 @@ export interface HistoryEntry {
   stt_provider_b?: string | null;
   llm_provider?: string | null;
   duration_ms?: number | null;
-  audio_blob?: unknown;
+  audio_file_path?: string | null;
   token_prompt?: number | null;
   token_completion?: number | null;
 }
@@ -58,8 +58,9 @@ export interface ElectronAPI {
   getStartupEnabled: () => Promise<boolean>;
   setStartupEnabled: (enabled: boolean) => Promise<void>;
   showNotification: (title: string, body: string) => Promise<void>;
-  startVAD: (deviceId?: string) => Promise<void>;
+  startVAD: (deviceId?: string, sensitivity?: number) => Promise<void>;
   stopVAD: () => Promise<void>;
+  saveAudioFile: (buffer: ArrayBuffer, filename: string) => Promise<string>;
   checkForUpdates: () => Promise<void>;
   downloadUpdate: () => Promise<void>;
   installUpdate: () => Promise<void>;

@@ -1,8 +1,8 @@
 """
-Build VoiceForge-Backend.exe with PyInstaller.
+Build VoiceForge-Backend with PyInstaller (--onedir for fast startup).
 Run from project root: python backend/build_backend.py
 Requires: pip install pyinstaller
-Output: dist-backend/VoiceForge-Backend.exe
+Output: dist-backend/VoiceForge-Backend/VoiceForge-Backend.exe
 """
 import subprocess
 import sys
@@ -11,12 +11,11 @@ import os
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.chdir(ROOT)
 
-# Windows uses semicolon in --add-data; Unix uses colon
 SEP = ";" if sys.platform == "win32" else ":"
 
 cmd = [
     sys.executable, "-m", "PyInstaller",
-    "--onefile",
+    "--onedir",
     "--name", "VoiceForge-Backend",
     "--distpath", "dist-backend",
     "--workpath", "build-pyinstaller",
@@ -38,10 +37,23 @@ cmd = [
     "--hidden-import", "noisereduce",
     "--hidden-import", "httpx",
     "--hidden-import", "sarvamai",
+    "--hidden-import", "pytesseract",
+    "--hidden-import", "PIL",
+    "--hidden-import", "PIL.Image",
+    "--hidden-import", "PIL.ImageEnhance",
+    "--hidden-import", "numpy",
+    "--hidden-import", "multipart",
+    "--hidden-import", "python_multipart",
+    "--hidden-import", "static_ffmpeg",
     "--collect-all", "uvicorn",
     "--collect-all", "fastapi",
+    "--collect-all", "pytesseract",
+    "--collect-all", "PIL",
+    "--collect-all", "numpy",
+    "--collect-all", "static_ffmpeg",
+    "--collect-all", "sarvamai",
     "--noconfirm",
     "backend/main.py",
 ]
 subprocess.run(cmd, check=True)
-print("VoiceForge-Backend.exe built in dist-backend/")
+print("VoiceForge-Backend built in dist-backend/VoiceForge-Backend/")

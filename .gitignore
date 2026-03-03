@@ -36,3 +36,9 @@ credentials.json
 *.sw?
 .DS_Store
 Thumbs.db
+
+# VoiceForge build artifacts
+backend/.pip_installed
+dist-backend/
+dist-installer/
+build-pyinstaller/

@@ -51,13 +51,13 @@ function getDbPath() {
     const userData = electron_1.app.getPath("userData");
     return path.join(userData, "voiceforge.db");
 }
-function persist() {
+async function persist() {
     if (!db || !dbPath)
         return;
     try {
         const data = db.export();
         const buffer = Buffer.from(data);
-        fs.writeFileSync(dbPath, buffer);
+        await fs.promises.writeFile(dbPath, buffer);
     }
     catch (e) {
         (0, utils_1.logger)("error", "SQLite persist failed", e);
@@ -87,13 +87,23 @@ function initDb() {
           stt_provider_b TEXT,
           llm_provider TEXT,
           duration_ms INTEGER,
-          audio_blob BLOB,
+          audio_file_path TEXT,
           token_prompt INTEGER,
           token_completion INTEGER
         )
       `);
             database.run("CREATE INDEX IF NOT EXISTS idx_history_created_at ON history(created_at DESC)");
-            persist();
+            // Migrate: add audio_file_path column if upgrading from old schema
+            try {
+                database.exec("SELECT audio_file_path FROM history LIMIT 0");
+            }
+            catch {
+                try {
+                    database.run("ALTER TABLE history ADD COLUMN audio_file_path TEXT");
+                }
+                catch { /* already exists */ }
+            }
+            await persist();
         }
         catch (e) {
             (0, utils_1.logger)("error", "SQLite init failed (history will be disabled)", e);
@@ -107,7 +117,7 @@ function getDb() {
         throw new Error("Database not initialized");
     return db;
 }
-function addHistoryEntry(entry) {
+async function addHistoryEntry(entry) {
     if (!db)
         return 0;
     try {
@@ -115,7 +125,7 @@ function addHistoryEntry(entry) {
         database.run(`INSERT INTO history (
         created_at, raw_transcript, processed_text, mode,
         stt_provider, stt_provider_b, llm_provider, duration_ms,
-        audio_blob, token_prompt, token_completion
+        audio_file_path, token_prompt, token_completion
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
             entry.created_at,
             entry.raw_transcript ?? null,
@@ -125,13 +135,13 @@ function addHistoryEntry(entry) {
             entry.stt_provider_b ?? null,
             entry.llm_provider ?? null,
             entry.duration_ms ?? null,
-            entry.audio_blob ?? null,
+            entry.audio_file_path ?? null,
             entry.token_prompt ?? null,
             entry.token_completion ?? null,
         ]);
         const row = database.exec("SELECT last_insert_rowid() as id");
         const id = row.length > 0 && row[0].values.length > 0 ? row[0].values[0][0] : 0;
-        persist();
+        await persist();
         return id;
     }
     catch (e) {
@@ -159,7 +169,7 @@ function getHistory(limit) {
             stt_provider_b: col("stt_provider_b"),
             llm_provider: col("llm_provider"),
             duration_ms: col("duration_ms"),
-            audio_blob: col("audio_blob"),
+            audio_file_path: col("audio_file_path"),
             token_prompt: col("token_prompt"),
             token_completion: col("token_completion"),
         };
@@ -173,7 +183,7 @@ function getHistory(limit) {
             stt_provider_b: row[idx.stt_provider_b],
             llm_provider: row[idx.llm_provider],
             duration_ms: row[idx.duration_ms],
-            audio_blob: row[idx.audio_blob],
+            audio_file_path: idx.audio_file_path >= 0 ? row[idx.audio_file_path] : null,
             token_prompt: row[idx.token_prompt],
             token_completion: row[idx.token_completion],
         }));
@@ -183,25 +193,25 @@ function getHistory(limit) {
         return [];
     }
 }
-function deleteHistoryEntry(id) {
+async function deleteHistoryEntry(id) {
     if (!db)
         return;
     try {
         const database = getDb();
         database.run("DELETE FROM history WHERE id = ?", [id]);
-        persist();
+        await persist();
     }
     catch (e) {
         (0, utils_1.logger)("error", "SQLite deleteHistoryEntry failed", e);
     }
 }
-function clearHistory() {
+async function clearHistory() {
     if (!db)
         return;
     try {
         const database = getDb();
         database.run("DELETE FROM history");
-        persist();
+        await persist();
     }
     catch (e) {
         (0, utils_1.logger)("error", "SQLite clearHistory failed", e);
@@ -222,9 +232,9 @@ function getHistoryCount() {
         return 0;
     }
 }
-function closeDb() {
+async function closeDb() {
     if (db) {
-        persist();
+        await persist();
         db.close();
         db = null;
     }

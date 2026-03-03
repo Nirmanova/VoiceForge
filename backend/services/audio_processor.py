@@ -41,6 +41,12 @@ try:
 except ImportError:
     NOISEREDUCE_AVAILABLE = False
 
+try:
+    import static_ffmpeg
+    static_ffmpeg.add_paths()
+except ImportError:
+    pass
+
 # STT pipeline standard: 16-bit PCM mono WAV at 16 kHz (or 44.1 kHz for some models).
 WAV_SAMPLE_RATE = 16000
 WAV_CHANNELS = 1

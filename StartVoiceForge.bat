@@ -1,14 +1,14 @@
 @echo off
-REM Launch VoiceForge with all background windows hidden.
+REM Launch VoiceForge — one click, everything starts automatically.
 REM For debugging with visible console output, use StartVoiceForge-debug.bat instead.
 cd /d "%~dp0"
 
-REM Ensure node_modules exist so npm run works on first launch (runs briefly before hidden VBS takes over)
-echo Ensuring Node dependencies...
-call npm install
-if %errorlevel% neq 0 (
-  echo WARNING: npm install had issues. Continuing anyway...
+REM Only install node_modules if missing (skip on subsequent launches)
+IF NOT EXIST "%~dp0node_modules\" (
+  echo First run: installing dependencies...
+  call npm install
 )
 
+REM Start hidden via VBS (no console windows)
 start "" wscript.exe "%~dp0StartVoiceForge.vbs"
 exit

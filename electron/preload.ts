@@ -57,6 +57,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
 
   startVAD: (deviceId?: string) => ipcRenderer.invoke("vad:start", deviceId),
   stopVAD: () => ipcRenderer.invoke("vad:stop"),
+  saveAudioFile: (buffer: ArrayBuffer, filename: string) =>
+    ipcRenderer.invoke("fs:save-audio", buffer, filename),
 
   checkForUpdates: () => ipcRenderer.invoke("updater:check"),
   downloadUpdate: () => ipcRenderer.invoke("updater:download"),

@@ -34,6 +34,8 @@ from services.http_utils import request_with_retry
 CHUNK_DURATION_MS = 25000
 SAFE_LIMIT_MS = 28000
 
+_SARVAM_SEM = asyncio.Semaphore(3)
+
 # ------------------------------------------------------------------
 # Personalization context for the user's accent profile.
 # The Sarvam REST API does not accept a free-form prompt field, so this
@@ -112,6 +114,18 @@ async def _transcribe_single(
 
     result = resp.json()
     return result.get("transcript", "")
+
+
+async def _limited_transcribe(
+    audio_path: str,
+    model: str,
+    language: str,
+    api_key: str,
+    mode: str = "transcribe",
+    timeout: int = 60,
+) -> str:
+    async with _SARVAM_SEM:
+        return await _transcribe_single(audio_path, model, language, api_key, mode, timeout)
 
 
 def _split_audio_chunks(audio: "AudioSegment") -> list:
@@ -214,7 +228,7 @@ async def transcribe(
             chunk_files.append(chunk_path)
 
         tasks = [
-            _transcribe_single(cp, model, language, api_key, mode, timeout)
+            _limited_transcribe(cp, model, language, api_key, mode, timeout)
             for cp in chunk_files
         ]
         results = await asyncio.gather(*tasks, return_exceptions=True)

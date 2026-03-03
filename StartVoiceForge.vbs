@@ -1,6 +1,6 @@
 ' StartVoiceForge.vbs — Hidden launcher for VoiceForge
-' Runs backend, Vite, and Electron without any visible command prompt windows.
-' Double-click this file (or run via the .bat) for a clean launch.
+' Starts Vite dev server, builds Electron, launches the app.
+' Electron handles starting the Python backend automatically.
 
 Option Explicit
 
@@ -11,25 +11,29 @@ Set objFSO   = CreateObject("Scripting.FileSystemObject")
 
 strDir = objFSO.GetParentFolderName(WScript.ScriptFullName)
 
-' ── 1. Kill leftover processes from a previous session ──
-objShell.Run "taskkill /F /IM python.exe /T", 0, True
+' ── 1. Kill leftover electron processes from a previous session ──
 objShell.Run "taskkill /F /IM electron.exe /T", 0, True
-WScript.Sleep 1000
+WScript.Sleep 500
 
-' ── 2. Ensure node_modules exist (hidden, wait) so npm run works on first launch ──
-objShell.Run "cmd /c cd /d """ & strDir & """ && npm install", 0, True
+' ── 2. Install node_modules only if missing ──
+If Not objFSO.FolderExists(strDir & "\node_modules") Then
+  objShell.Run "cmd /c cd /d """ & strDir & """ && npm install", 0, True
+End If
 
-' ── 3. Install / update Python dependencies (hidden, wait) ──
-objShell.Run "cmd /c cd /d """ & strDir & """ && pip install -r backend\requirements.txt -q", 0, True
+' ── 3. Install Python deps only if sentinel is missing or requirements.txt is newer ──
+Dim reqPath, sentinelPath
+reqPath      = strDir & "\backend\requirements.txt"
+sentinelPath = strDir & "\backend\.pip_installed"
+If Not objFSO.FileExists(sentinelPath) Then
+  objShell.Run "cmd /c cd /d """ & strDir & """ && pip install -r backend\requirements.txt -q && echo.> backend\.pip_installed", 0, True
+ElseIf objFSO.GetFile(reqPath).DateLastModified > objFSO.GetFile(sentinelPath).DateLastModified Then
+  objShell.Run "cmd /c cd /d """ & strDir & """ && pip install -r backend\requirements.txt -q && copy /y nul backend\.pip_installed > nul", 0, True
+End If
 
-' ── 4. Start Python backend (hidden, don't wait) ──
-objShell.Run "cmd /c cd /d """ & strDir & "\backend"" && python main.py", 0, False
-WScript.Sleep 3000
-
-' ── 5. Start Vite dev server (hidden, don't wait) ──
+' ── 4. Start Vite dev server (hidden, don't wait) ──
 objShell.Run "cmd /c cd /d """ & strDir & """ && npm run dev:vite", 0, False
 
-' ── 6. Poll until Vite is ready (HTTP check, max 60 s) ──
+' ── 5. Poll until Vite is ready (HTTP check, max 60 s) ──
 Dim viteReady, attempts
 viteReady = False
 attempts  = 0
@@ -58,7 +62,7 @@ If Not viteReady Then
     WScript.Quit 1
 End If
 
-' ── 7. Build Electron main process (hidden, wait for completion) ──
+' ── 6. Build Electron main process (hidden, wait for completion) ──
 buildResult = objShell.Run("cmd /c cd /d """ & strDir & """ && npm run build:electron", 0, True)
 
 If buildResult <> 0 Then
@@ -69,11 +73,11 @@ If buildResult <> 0 Then
     WScript.Quit 1
 End If
 
-' ── 8. Launch Electron (hidden cmd, Electron GUI appears normally) ──
+' ── 7. Launch Electron (it starts the Python backend automatically) ──
 '    This blocks until the user closes the Electron window.
 objShell.Run "cmd /c cd /d """ & strDir & """ && npm run dev:electron", 0, True
 
-' ── 9. Cleanup when Electron exits ──
+' ── 8. Cleanup when Electron exits ──
 CleanupAll
 WScript.Quit 0
 

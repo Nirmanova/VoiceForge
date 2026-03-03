@@ -34,6 +34,7 @@ def is_ocr_available() -> bool:
 
 def extract_text_from_image(image_base64: str) -> str:
     """Run OCR on a base64-encoded image and return the recognised text."""
+    global _ocr_available
     if not _ocr_available:
         return ""
     try:
@@ -82,7 +83,6 @@ def extract_text_from_image(image_base64: str) -> str:
             "Tesseract binary not found in PATH. Please install Tesseract OCR "
             "and ensure it is added to your system PATH."
         )
-        global _ocr_available
         _ocr_available = False
         return ""
     except Exception as e:

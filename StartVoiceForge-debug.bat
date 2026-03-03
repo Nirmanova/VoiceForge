@@ -1,5 +1,5 @@
 @echo off
-title VoiceForge Launcher
+title VoiceForge Launcher (Debug)
 cd /d "%~dp0"
 
 echo ============================================
@@ -7,33 +7,34 @@ echo   VoiceForge - Starting up...
 echo ============================================
 echo.
 
-REM Kill any leftover processes from previous session
-echo [1/6] Cleaning up old processes...
-taskkill /F /IM python.exe /T >nul 2>&1
+REM Kill leftover electron
+echo [1/5] Cleaning up old processes...
 taskkill /F /IM electron.exe /T >nul 2>&1
 timeout /t 1 /nobreak >nul
 
-REM Ensure node_modules exist so npm run works on first launch
-echo [2/6] Checking Node dependencies...
-call npm install
-if %errorlevel% neq 0 (
-  echo WARNING: npm install had issues. Continuing anyway...
+REM Only install node_modules if missing
+echo [2/5] Checking Node dependencies...
+IF NOT EXIST "%~dp0node_modules\" (
+  echo First run: installing Node dependencies...
+  call npm install
+  if %errorlevel% neq 0 (
+    echo WARNING: npm install had issues. Continuing anyway...
+  )
+) ELSE (
+  echo Node dependencies ready.
 )
 
-REM Install/update Python dependencies (noisereduce, numpy, sarvamai, Pillow, pytesseract etc.)
-echo [3/6] Checking Python dependencies...
-pip install -r backend\requirements.txt -q >nul 2>&1
-if %errorlevel% neq 0 (
-  echo WARNING: pip install had issues. Continuing anyway...
+REM Install Python deps if needed
+echo [3/5] Checking Python dependencies...
+IF NOT EXIST "backend\.pip_installed" (
+  pip install -r backend\requirements.txt -q
+  if %errorlevel% equ 0 echo.> backend\.pip_installed
+) ELSE (
+  echo Python dependencies ready.
 )
-
-REM Start Python backend in minimized window
-echo [4/6] Starting Python backend...
-start /min "VoiceForge-Backend" cmd /c "cd /d "%~dp0backend" && python main.py"
-timeout /t 3 /nobreak >nul
 
 REM Start Vite dev server in minimized window
-echo [5/6] Starting Vite dev server...
+echo [4/5] Starting Vite dev server...
 start /min "VoiceForge-Vite" cmd /c "cd /d "%~dp0" && npm run dev:vite"
 
 REM Wait for Vite to be ready (port 5000)
@@ -43,8 +44,8 @@ timeout /t 2 /nobreak >nul
 curl -s http://localhost:5000 >nul 2>&1
 if %errorlevel% neq 0 goto WAIT_VITE
 
-REM Build Electron main process
-echo [6/6] Building and launching Electron...
+REM Build and launch Electron (Electron starts the Python backend automatically)
+echo [5/5] Building and launching Electron...
 call npm run build:electron
 if %errorlevel% neq 0 (
   echo ERROR: Electron build failed. Check terminal for errors.
@@ -52,13 +53,13 @@ if %errorlevel% neq 0 (
   exit /b 1
 )
 
-REM Launch Electron
+echo.
+echo Launching VoiceForge (Electron starts the Python backend automatically)...
 npm run dev:electron
 
-REM When Electron exits, clean up background processes
+REM When Electron exits, clean up Vite
 echo.
 echo Shutting down background processes...
-taskkill /F /FI "WINDOWTITLE eq VoiceForge-Backend" >nul 2>&1
 taskkill /F /FI "WINDOWTITLE eq VoiceForge-Vite" >nul 2>&1
 echo Done.
 exit

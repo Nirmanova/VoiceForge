@@ -9,7 +9,7 @@ function getApiBase(): string | Promise<string> {
 
 async function base(): Promise<string> {
   const b = getApiBase();
-  return typeof b === "string" ? b : b;
+  return typeof b === "string" ? b : await b;
 }
 
 export interface LLMResult {

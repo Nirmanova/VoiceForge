@@ -156,47 +156,17 @@ electron_1.app.on("before-quit", () => {
 });
 electron_1.app.whenReady().then(async () => {
     setupCsp();
-    if (process.env.SKIP_BACKEND !== "true") {
-        try {
-            await (0, backend_1.startBackend)();
-            const ready = await (0, backend_1.waitForBackend)(30000);
-            if (!ready) {
-                (0, ipc_handlers_1.showBackendErrorDialog)();
-                return;
-            }
-        }
-        catch (err) {
+    try {
+        await (0, backend_1.startBackend)();
+        const ready = await (0, backend_1.waitForBackend)(30000);
+        if (!ready) {
             (0, ipc_handlers_1.showBackendErrorDialog)();
             return;
         }
     }
-    else {
-        // Backend started externally (.bat or manual): wait up to 15s for it on 8000/8001/8002
-        const skipWaitMs = 15000;
-        const skipIntervalMs = 500;
-        const skipDeadline = Date.now() + skipWaitMs;
-        let backendUp = false;
-        while (Date.now() < skipDeadline) {
-            const port = await (0, backend_1.discoverBackendPort)();
-            try {
-                const res = await fetch(`http://127.0.0.1:${port}/api/health`, {
-                    method: "GET",
-                    signal: AbortSignal.timeout(500),
-                });
-                if (res.ok) {
-                    backendUp = true;
-                    break;
-                }
-            }
-            catch {
-                // not ready yet
-            }
-            await new Promise((r) => setTimeout(r, skipIntervalMs));
-        }
-        // If still not up and we're in dev (not packaged), start the backend ourselves so "npm run dev" works without .bat
-        if (!backendUp && (await (0, backend_1.startBackendIfNotRunning)())) {
-            await (0, backend_1.waitForBackend)(20000);
-        }
+    catch (err) {
+        (0, ipc_handlers_1.showBackendErrorDialog)();
+        return;
     }
     await (0, db_1.initDb)();
     mainWindow = createMainWindow();
@@ -227,6 +197,12 @@ electron_1.app.whenReady().then(async () => {
         (0, updater_1.setupUpdater)();
         (0, tray_1.setCheckForUpdatesRef)(updater_1.checkForUpdates);
     }
+    // Electron 30+ requires explicit permission for screen capture (OCR context)
+    electron_1.session.defaultSession.setDisplayMediaRequestHandler((_request, callback) => {
+        electron_1.desktopCapturer.getSources({ types: ["screen"] }).then((sources) => {
+            callback({ video: sources[0], audio: "loopback" });
+        }).catch(() => callback({}));
+    });
     mainWindow.show();
     mainWindow.focus();
 });
