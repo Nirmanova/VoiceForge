@@ -1,0 +1,205 @@
+import { app, BrowserWindow, session, ipcMain } from "electron";
+import * as path from "path";
+import Store from "electron-store";
+import { startBackend, waitForBackend, stopBackend } from "./backend";
+import { createTray, setMainWindowRef as setTrayMainRef, setIsRecordingRef as setTrayRecordingRef, refreshTrayRecordingState } from "./tray";
+import {
+  registerHotkeys,
+  setMainWindowRef as setHotkeysMainRef,
+  setPillWindowRef as setHotkeysPillRef,
+  setIsRecordingRef as setHotkeysRecordingRef,
+  setRecordingStateSetter as setHotkeysRecordingStateSetter,
+  getHotkeySettings,
+} from "./hotkeys";
+import { createPillWindow, getPillWindow, hidePill } from "./pill";
+import { registerIpcHandlers, setMainWindowRef as setIpcMainRef, setGetLastExternalFocusTime, showBackendErrorDialog } from "./ipc-handlers";
+import { initDb, closeDb } from "./db";
+import { setupUpdater, setMainWindowRef as setUpdaterMainRef, checkForUpdates, stopUpdater } from "./updater";
+import { closeLogger } from "./utils";
+
+declare global {
+  var isQuitting: boolean | undefined;
+}
+
+const isDev = process.env.NODE_ENV === "development" || !app.isPackaged;
+const MIN_WIDTH = 520;
+const MIN_HEIGHT = 420;
+const DEFAULT_WIDTH = 680;
+const DEFAULT_HEIGHT = 540;
+const STORE_KEY_BOUNDS = "mainWindowBounds";
+
+const store = new Store<{ mainWindowBounds?: { x: number; y: number; width: number; height: number } }>({
+  name: "voiceforge-app",
+});
+
+let mainWindow: BrowserWindow | null = null;
+let isRecording = false;
+let lastExternalFocusTime = 0;
+
+function getIsRecording(): boolean {
+  return isRecording;
+}
+
+export function getLastExternalFocusTime(): number {
+  return lastExternalFocusTime;
+}
+
+function getPreloadPath(): string {
+  return path.join(__dirname, "preload.js");
+}
+
+function createMainWindow(): BrowserWindow {
+  const bounds = store.get(STORE_KEY_BOUNDS) ?? {
+    x: 0,
+    y: 0,
+    width: DEFAULT_WIDTH,
+    height: DEFAULT_HEIGHT,
+  };
+
+  const win = new BrowserWindow({
+    width: bounds.width,
+    height: bounds.height,
+    x: bounds.x,
+    y: bounds.y,
+    minWidth: MIN_WIDTH,
+    minHeight: MIN_HEIGHT,
+    title: "VoiceForge",
+    frame: true,
+    show: false,
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      preload: getPreloadPath(),
+    },
+  });
+
+  win.on("close", (e) => {
+    if (!global.isQuitting) {
+      e.preventDefault();
+      win.hide();
+    } else {
+      const b = win.getBounds();
+      store.set(STORE_KEY_BOUNDS, b);
+    }
+  });
+
+  win.on("closed", () => {
+    mainWindow = null;
+  });
+
+  win.on("blur", () => {
+    lastExternalFocusTime = Date.now();
+    refreshTrayRecordingState();
+  });
+
+  if (isDev) {
+    win.loadURL("http://localhost:5000");
+  } else {
+    win.loadFile(path.join(__dirname, "..", "dist", "index.html"));
+  }
+
+  return win;
+}
+
+function setupCsp(): void {
+  session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
+    const csp = isDev
+      ? "default-src * 'unsafe-inline' 'unsafe-eval' data: blob:;"
+      : "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' http://localhost:* https:;";
+    callback({
+      responseHeaders: {
+        ...details.responseHeaders,
+        "Content-Security-Policy": [csp],
+      },
+    });
+  });
+}
+
+app.disableHardwareAcceleration?.();
+app.commandLine.appendSwitch("disable-features", "OutOfBlinkCors");
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+  process.exit(0);
+}
+
+app.on("second-instance", () => {
+  if (mainWindow) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+  }
+});
+
+app.on("window-all-closed", () => {
+  // Keep running in tray; do not quit
+});
+
+app.on("before-quit", () => {
+  global.isQuitting = true;
+  stopBackend();
+  closeDb();
+  closeLogger();
+  stopUpdater();
+});
+
+app.whenReady().then(async () => {
+  setupCsp();
+
+  if (process.env.SKIP_BACKEND !== "true") {
+    try {
+      await startBackend();
+      const ready = await waitForBackend(30000);
+      if (!ready) {
+        showBackendErrorDialog();
+        return;
+      }
+    } catch (err) {
+      showBackendErrorDialog();
+      return;
+    }
+  }
+
+  await initDb();
+  mainWindow = createMainWindow();
+  const pill = createPillWindow();
+
+  setIpcMainRef(mainWindow);
+  setTrayMainRef(mainWindow);
+  setHotkeysMainRef(mainWindow);
+  setHotkeysPillRef(() => getPillWindow());
+  setUpdaterMainRef(mainWindow);
+
+  setHotkeysPillRef(() => getPillWindow());
+  setHotkeysMainRef(mainWindow);
+  setHotkeysRecordingRef(getIsRecording);
+  setTrayRecordingRef(getIsRecording);
+  setHotkeysRecordingStateSetter((value: boolean) => {
+    isRecording = value;
+    refreshTrayRecordingState();
+  });
+
+  const hotkeyResult = registerHotkeys(getHotkeySettings());
+  if (!hotkeyResult.ok && mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send(
+      "backend:error",
+      `Hotkey ${hotkeyResult.failed ?? "unknown"} could not be registered. Change it in Settings.`
+    );
+  }
+
+  createTray();
+  registerIpcHandlers();
+  setGetLastExternalFocusTime(getLastExternalFocusTime);
+
+  ipcMain.on("recording:state", (_e, value: boolean) => {
+    isRecording = Boolean(value);
+    refreshTrayRecordingState();
+  });
+
+  if (app.isPackaged) {
+    setupUpdater();
+  }
+
+  mainWindow.show();
+  mainWindow.focus();
+});

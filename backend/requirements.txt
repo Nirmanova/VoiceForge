@@ -1,0 +1,16 @@
+fastapi==0.115.6
+uvicorn==0.34.0
+python-multipart==0.0.19
+httpx==0.28.1
+pydub==0.25.1
+
+# Audio enhancement (Task 2) — normalize, noise reduction, EQ boost
+numpy>=1.24.0
+noisereduce>=3.0.0
+
+# Official Sarvam AI SDK (Task 1) — available for future streaming features
+sarvamai>=0.1.20
+
+# OCR for contextual awareness (optional — requires Tesseract binary on PATH)
+Pillow>=10.0.0
+pytesseract>=0.3.10

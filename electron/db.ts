@@ -1,0 +1,209 @@
+import * as path from "path";
+import * as fs from "fs";
+import { app } from "electron";
+import { logger } from "./utils";
+
+interface SqlJsDatabase {
+  run(sql: string, params?: unknown[]): void;
+  exec(sql: string): { columns: string[]; values: unknown[][] }[];
+  export(): Uint8Array;
+  close(): void;
+}
+
+export interface HistoryEntry {
+  id?: number;
+  created_at: number;
+  raw_transcript?: string | null;
+  processed_text: string;
+  mode: string;
+  stt_provider?: string | null;
+  stt_provider_b?: string | null;
+  llm_provider?: string | null;
+  duration_ms?: number | null;
+  audio_blob?: Buffer | null;
+  token_prompt?: number | null;
+  token_completion?: number | null;
+}
+
+let db: SqlJsDatabase | null = null;
+let dbPath: string = "";
+let initPromise: Promise<void> | null = null;
+
+function getDbPath(): string {
+  const userData = app.getPath("userData");
+  return path.join(userData, "voiceforge.db");
+}
+
+function persist(): void {
+  if (!db || !dbPath) return;
+  try {
+    const data = db.export();
+    const buffer = Buffer.from(data);
+    fs.writeFileSync(dbPath, buffer);
+  } catch (e) {
+    logger("error", "SQLite persist failed", e);
+  }
+}
+
+export function initDb(): Promise<void> {
+  if (initPromise) return initPromise;
+  initPromise = (async () => {
+    if (db) return;
+    try {
+      dbPath = getDbPath();
+      const initSqlJs = require("sql.js");
+      const SQL = await initSqlJs();
+      const fileBuffer = fs.existsSync(dbPath) ? fs.readFileSync(dbPath) : undefined;
+      const database = new SQL.Database(fileBuffer) as unknown as SqlJsDatabase;
+      db = database;
+
+      database.run(`
+        CREATE TABLE IF NOT EXISTS history (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          created_at INTEGER NOT NULL,
+          raw_transcript TEXT,
+          processed_text TEXT NOT NULL,
+          mode TEXT NOT NULL,
+          stt_provider TEXT,
+          stt_provider_b TEXT,
+          llm_provider TEXT,
+          duration_ms INTEGER,
+          audio_blob BLOB,
+          token_prompt INTEGER,
+          token_completion INTEGER
+        )
+      `);
+      database.run("CREATE INDEX IF NOT EXISTS idx_history_created_at ON history(created_at DESC)");
+      persist();
+    } catch (e) {
+      logger("error", "SQLite init failed (history will be disabled)", e);
+      db = null;
+    }
+  })();
+  return initPromise;
+}
+
+function getDb(): SqlJsDatabase {
+  if (!db) throw new Error("Database not initialized");
+  return db;
+}
+
+export function addHistoryEntry(entry: HistoryEntry): number {
+  if (!db) return 0;
+  try {
+    const database = getDb();
+    database.run(
+      `INSERT INTO history (
+        created_at, raw_transcript, processed_text, mode,
+        stt_provider, stt_provider_b, llm_provider, duration_ms,
+        audio_blob, token_prompt, token_completion
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        entry.created_at,
+        entry.raw_transcript ?? null,
+        entry.processed_text,
+        entry.mode,
+        entry.stt_provider ?? null,
+        entry.stt_provider_b ?? null,
+        entry.llm_provider ?? null,
+        entry.duration_ms ?? null,
+        entry.audio_blob ?? null,
+        entry.token_prompt ?? null,
+        entry.token_completion ?? null,
+      ]
+    );
+    const row = database.exec("SELECT last_insert_rowid() as id");
+    const id = row.length > 0 && row[0].values.length > 0 ? (row[0].values[0][0] as number) : 0;
+    persist();
+    return id;
+  } catch (e) {
+    logger("error", "SQLite addHistoryEntry failed", e);
+    return 0;
+  }
+}
+
+export function getHistory(limit: number): HistoryEntry[] {
+  if (!db) return [];
+  try {
+    const database = getDb();
+    const result = database.exec("SELECT * FROM history ORDER BY created_at DESC LIMIT " + Math.max(0, limit));
+    if (result.length === 0 || result[0].values.length === 0) return [];
+    const { columns } = result[0];
+    const col = (name: string) => columns.indexOf(name);
+    const idx = {
+      id: col("id"),
+      created_at: col("created_at"),
+      raw_transcript: col("raw_transcript"),
+      processed_text: col("processed_text"),
+      mode: col("mode"),
+      stt_provider: col("stt_provider"),
+      stt_provider_b: col("stt_provider_b"),
+      llm_provider: col("llm_provider"),
+      duration_ms: col("duration_ms"),
+      audio_blob: col("audio_blob"),
+      token_prompt: col("token_prompt"),
+      token_completion: col("token_completion"),
+    };
+    return result[0].values.map((row: unknown[]) => ({
+      id: row[idx.id] as number,
+      created_at: row[idx.created_at] as number,
+      raw_transcript: row[idx.raw_transcript] as string | null,
+      processed_text: row[idx.processed_text] as string,
+      mode: row[idx.mode] as string,
+      stt_provider: row[idx.stt_provider] as string | null,
+      stt_provider_b: row[idx.stt_provider_b] as string | null,
+      llm_provider: row[idx.llm_provider] as string | null,
+      duration_ms: row[idx.duration_ms] as number | null,
+      audio_blob: row[idx.audio_blob] as Buffer | null,
+      token_prompt: row[idx.token_prompt] as number | null,
+      token_completion: row[idx.token_completion] as number | null,
+    }));
+  } catch (e) {
+    logger("error", "SQLite getHistory failed", e);
+    return [];
+  }
+}
+
+export function deleteHistoryEntry(id: number): void {
+  if (!db) return;
+  try {
+    const database = getDb();
+    database.run("DELETE FROM history WHERE id = ?", [id]);
+    persist();
+  } catch (e) {
+    logger("error", "SQLite deleteHistoryEntry failed", e);
+  }
+}
+
+export function clearHistory(): void {
+  if (!db) return;
+  try {
+    const database = getDb();
+    database.run("DELETE FROM history");
+    persist();
+  } catch (e) {
+    logger("error", "SQLite clearHistory failed", e);
+  }
+}
+
+export function getHistoryCount(): number {
+  if (!db) return 0;
+  try {
+    const database = getDb();
+    const result = database.exec("SELECT COUNT(*) as c FROM history");
+    if (result.length === 0 || result[0].values.length === 0) return 0;
+    return (result[0].values[0][0] as number) || 0;
+  } catch (e) {
+    logger("error", "SQLite getHistoryCount failed", e);
+    return 0;
+  }
+}
+
+export function closeDb(): void {
+  if (db) {
+    persist();
+    db.close();
+    db = null;
+  }
+  initPromise = null;
+}
