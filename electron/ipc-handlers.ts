@@ -16,7 +16,7 @@ try {
 } catch {
   keytar = null;
 }
-import { getBackendPort } from "./backend";
+import { getBackendPort, getBackendPortAsync } from "./backend";
 import {
   registerHotkeys,
   setHotkeySettings,
@@ -36,7 +36,7 @@ import {
   HistoryEntry,
 } from "./db";
 import { startVAD, stopVAD } from "./vad";
-import { checkForUpdates, installUpdate } from "./updater";
+import { checkForUpdates, downloadUpdate, installUpdate, getUpdateChannel, setUpdateChannel } from "./updater";
 import { sleep, logger } from "./utils";
 
 const KEYCHAIN_SERVICE = "VoiceForge";
@@ -76,7 +76,7 @@ function getIconPath(): string {
 export function registerIpcHandlers(): void {
   ipcMain.handle("app:get-version", () => app.getVersion());
 
-  ipcMain.handle("app:get-backend-port", () => getBackendPort());
+  ipcMain.handle("app:get-backend-port", () => getBackendPortAsync());
 
   ipcMain.handle("app:quit", () => {
     (global as unknown as { isQuitting?: boolean }).isQuitting = true;
@@ -242,7 +242,13 @@ export function registerIpcHandlers(): void {
 
   ipcMain.handle("updater:check", () => checkForUpdates());
 
+  ipcMain.handle("updater:download", () => downloadUpdate());
+
   ipcMain.handle("updater:install", () => installUpdate());
+
+  ipcMain.handle("updater:get-channel", () => getUpdateChannel());
+
+  ipcMain.handle("updater:set-channel", (_e, channel: "stable" | "beta") => setUpdateChannel(channel));
 
   ipcMain.handle("context:get-last", (): CapturedContext | null => {
     return getStoredContext();

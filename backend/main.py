@@ -23,9 +23,12 @@ app.include_router(context.router, prefix="/api/context")
 
 @app.post("/api/test-key")
 async def test_api_key(data: dict):
-    provider = data.get("provider", "")
-    api_key = data.get("api_key", "")
+    provider = (data.get("provider") or "").strip().lower()
+    api_key = (data.get("api_key") or "").strip()
     key_type = data.get("type", "stt")
+
+    if provider in ("local_whisper", "indic_whisper"):
+        return {"success": True, "message": "No API key required for this provider"}
 
     if not api_key:
         return {"success": False, "message": "No API key provided"}

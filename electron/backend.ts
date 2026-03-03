@@ -72,7 +72,7 @@ async function tryStartPythonBackend(port: number): Promise<ChildProcess> {
 
 function tryStartBundledBackend(port: number): ChildProcess {
   const resourcesPath = process.resourcesPath;
-  const backendExe = path.join(resourcesPath, "backend", "backend.exe");
+  const backendExe = path.join(resourcesPath, "backend", "VoiceForge-Backend.exe");
   const logPath = path.join(getLogDir(), "backend.log");
   const logStream = fs.createWriteStream(logPath, { flags: "a" });
 
@@ -98,15 +98,63 @@ function tryStartBundledBackend(port: number): ChildProcess {
   return proc;
 }
 
+/** Probe 8000, 8001, 8002 and set currentPort to the first that responds. Used when SKIP_BACKEND (e.g. .bat or dev). */
+export async function discoverBackendPort(): Promise<number> {
+  for (const port of PORTS_TO_TRY) {
+    if (await isPortInUse(port)) {
+      currentPort = port;
+      store.set("backendPort", port);
+      return port;
+    }
+  }
+  currentPort = PORTS_TO_TRY[0];
+  store.set("backendPort", currentPort);
+  return currentPort;
+}
+
+const DISCOVERY_CACHE_MS = 2000;
+let lastDiscoveryTime = 0;
+let lastDiscoveredPort: number | null = null;
+
+/** When SKIP_BACKEND, run discovery (cached 2s) so renderer gets the port where backend is actually listening. */
+export async function getBackendPortAsync(): Promise<number> {
+  if (process.env.SKIP_BACKEND === "true") {
+    const now = Date.now();
+    if (now - lastDiscoveryTime > DISCOVERY_CACHE_MS || lastDiscoveredPort === null) {
+      lastDiscoveredPort = await discoverBackendPort();
+      lastDiscoveryTime = now;
+    }
+    return lastDiscoveredPort;
+  }
+  return getBackendPort();
+}
+
+/** When SKIP_BACKEND and not packaged, start Python backend if not already running (e.g. "npm run dev" without .bat). */
+export async function startBackendIfNotRunning(): Promise<boolean> {
+  if (process.env.SKIP_BACKEND !== "true" || app.isPackaged) return false;
+  for (const port of PORTS_TO_TRY) {
+    if (await isPortInUse(port)) {
+      currentPort = port;
+      store.set("backendPort", port);
+      return true;
+    }
+  }
+  for (const port of PORTS_TO_TRY) {
+    try {
+      backendProcess = await tryStartPythonBackend(port);
+      currentPort = port;
+      store.set("backendPort", port);
+      return true;
+    } catch (e) {
+      logger("warn", "Backend start failed for port " + port, e);
+    }
+  }
+  return false;
+}
+
 export async function startBackend(): Promise<void> {
   if (process.env.SKIP_BACKEND === "true") {
-    const existingPort = store.get("backendPort");
-    if (existingPort != null) {
-      currentPort = existingPort;
-      return;
-    }
-    currentPort = PORTS_TO_TRY[0];
-    store.set("backendPort", currentPort);
+    await discoverBackendPort();
     return;
   }
 

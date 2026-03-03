@@ -170,16 +170,42 @@ electron_1.app.whenReady().then(async () => {
             return;
         }
     }
+    else {
+        // Backend started externally (.bat or manual): wait up to 15s for it on 8000/8001/8002
+        const skipWaitMs = 15000;
+        const skipIntervalMs = 500;
+        const skipDeadline = Date.now() + skipWaitMs;
+        let backendUp = false;
+        while (Date.now() < skipDeadline) {
+            const port = await (0, backend_1.discoverBackendPort)();
+            try {
+                const res = await fetch(`http://127.0.0.1:${port}/api/health`, {
+                    method: "GET",
+                    signal: AbortSignal.timeout(500),
+                });
+                if (res.ok) {
+                    backendUp = true;
+                    break;
+                }
+            }
+            catch {
+                // not ready yet
+            }
+            await new Promise((r) => setTimeout(r, skipIntervalMs));
+        }
+        // If still not up and we're in dev (not packaged), start the backend ourselves so "npm run dev" works without .bat
+        if (!backendUp && (await (0, backend_1.startBackendIfNotRunning)())) {
+            await (0, backend_1.waitForBackend)(20000);
+        }
+    }
     await (0, db_1.initDb)();
     mainWindow = createMainWindow();
-    const pill = (0, pill_1.createPillWindow)();
+    (0, pill_1.createPillWindow)();
     (0, ipc_handlers_1.setMainWindowRef)(mainWindow);
     (0, tray_1.setMainWindowRef)(mainWindow);
     (0, hotkeys_1.setMainWindowRef)(mainWindow);
     (0, hotkeys_1.setPillWindowRef)(() => (0, pill_1.getPillWindow)());
     (0, updater_1.setMainWindowRef)(mainWindow);
-    (0, hotkeys_1.setPillWindowRef)(() => (0, pill_1.getPillWindow)());
-    (0, hotkeys_1.setMainWindowRef)(mainWindow);
     (0, hotkeys_1.setIsRecordingRef)(getIsRecording);
     (0, tray_1.setIsRecordingRef)(getIsRecording);
     (0, hotkeys_1.setRecordingStateSetter)((value) => {
@@ -199,6 +225,7 @@ electron_1.app.whenReady().then(async () => {
     });
     if (electron_1.app.isPackaged) {
         (0, updater_1.setupUpdater)();
+        (0, tray_1.setCheckForUpdatesRef)(updater_1.checkForUpdates);
     }
     mainWindow.show();
     mainWindow.focus();

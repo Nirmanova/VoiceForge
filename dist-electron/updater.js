@@ -32,7 +32,12 @@ var __importStar = (this && this.__importStar) || (function () {
         return result;
     };
 })();
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.setUpdateChannel = setUpdateChannel;
+exports.getUpdateChannel = getUpdateChannel;
 exports.setMainWindowRef = setMainWindowRef;
 exports.setupUpdater = setupUpdater;
 exports.checkForUpdates = checkForUpdates;
@@ -43,11 +48,20 @@ const electron_updater_1 = require("electron-updater");
 const electron_1 = require("electron");
 const path = __importStar(require("path"));
 const electron_2 = require("electron");
+const electron_store_1 = __importDefault(require("electron-store"));
 const utils_1 = require("./utils");
 const CHECK_DELAY_MS = 10000;
 const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
+const updateChannelStore = new electron_store_1.default({ name: "voiceforge-app" });
 let mainWindowRef = null;
 let checkInterval = null;
+function setUpdateChannel(channel) {
+    updateChannelStore.set("updateChannel", channel);
+    electron_updater_1.autoUpdater.channel = channel;
+}
+function getUpdateChannel() {
+    return updateChannelStore.get("updateChannel") ?? "stable";
+}
 function send(channel, ...args) {
     if (mainWindowRef && !mainWindowRef.isDestroyed()) {
         mainWindowRef.webContents.send(channel, ...args);
@@ -63,6 +77,7 @@ function setMainWindowRef(win) {
 function setupUpdater() {
     if (!electron_2.app.isPackaged)
         return;
+    electron_updater_1.autoUpdater.channel = getUpdateChannel();
     electron_updater_1.autoUpdater.autoDownload = false;
     electron_updater_1.autoUpdater.autoInstallOnAppQuit = true;
     electron_updater_1.autoUpdater.on("update-available", (info) => {

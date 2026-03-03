@@ -42,10 +42,29 @@ function App() {
         setBackendStatus("offline");
       }
     };
-    check();
+    // In Electron, backend may be started by .bat slightly after window opens; give it a moment before first check
+    const initialDelay = isElectron() ? 1500 : 0;
+    const initialTimer = setTimeout(check, initialDelay);
     const interval = setInterval(check, 30000);
-    return () => clearInterval(interval);
+    return () => {
+      clearTimeout(initialTimer);
+      clearInterval(interval);
+    };
   }, []);
+
+  // When offline, retry health check every 2s so we recover quickly when backend comes up (e.g. slow start or .bat)
+  useEffect(() => {
+    if (backendStatus !== "offline") return;
+    const retryInterval = setInterval(async () => {
+      try {
+        await checkHealth();
+        setBackendStatus("online");
+      } catch {
+        // stay offline
+      }
+    }, 2000);
+    return () => clearInterval(retryInterval);
+  }, [backendStatus]);
 
   useEffect(() => {
     const handler = (e: Event) => {

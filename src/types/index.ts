@@ -116,6 +116,8 @@ export interface ApiKeys {
   gemini: string;
   groq: string;
   anthropic: string;
+  local_whisper: string;
+  indic_whisper: string;
 }
 
 export interface AudioSettings {
@@ -133,6 +135,10 @@ export type ContextLevel = "app-only" | "screen-ocr" | "vision";
 
 export interface AdvancedSettings {
   requestTimeout: number;
+  /** STT (transcription) timeout in seconds. Falls back to requestTimeout if unset. */
+  sttTimeout?: number;
+  /** LLM (post-processing) timeout in seconds. Falls back to requestTimeout if unset. */
+  llmTimeout?: number;
   enableDiarization: boolean;
   proxyUrl: string;
   smartPostProcessing: boolean;

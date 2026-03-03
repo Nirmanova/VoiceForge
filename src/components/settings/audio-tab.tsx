@@ -1,12 +1,27 @@
+import { useEffect, useState } from "react";
 import { Switch } from "@/components/ui/switch";
 import { Slider } from "@/components/ui/slider";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 import { useSettingsStore } from "@/stores/settings-store";
+import { MicLevelMeter } from "@/components/mic-level-meter";
 
 export function AudioTab() {
   const { audioSettings, setAudioSettings } = useSettingsStore();
+  const [devices, setDevices] = useState<{ deviceId: string; label: string }[]>([]);
+
+  useEffect(() => {
+    navigator.mediaDevices
+      .enumerateDevices()
+      .then((list) => {
+        const mics = list
+          .filter((d) => d.kind === "audioinput")
+          .map((d) => ({ deviceId: d.deviceId, label: d.label || `Microphone ${d.deviceId.slice(0, 8)}` }));
+        setDevices(mics);
+      })
+      .catch(() => setDevices([]));
+  }, []);
 
   return (
     <div className="space-y-6">
@@ -15,6 +30,32 @@ export function AudioTab() {
         <p className="text-sm text-muted-foreground">Configure recording and audio processing options.</p>
       </div>
       <div className="space-y-6">
+        {devices.length > 0 && (
+          <>
+            <div className="space-y-2">
+              <Label htmlFor="audio-device">Recording device</Label>
+              <select
+                id="audio-device"
+                value={audioSettings.deviceId}
+                onChange={(e) => setAudioSettings({ deviceId: e.target.value })}
+                className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              >
+                <option value="default">Default microphone</option>
+                {devices.map((d) => (
+                  <option key={d.deviceId} value={d.deviceId}>
+                    {d.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="space-y-2">
+              <Label>Mic level</Label>
+              <MicLevelMeter deviceId={audioSettings.deviceId} />
+              <p className="text-xs text-muted-foreground">Level when the Audio tab is open. Speak to test.</p>
+            </div>
+            <Separator />
+          </>
+        )}
         <div className="flex items-center justify-between">
           <div className="space-y-0.5">
             <Label>Enhance Audio Quality</Label>

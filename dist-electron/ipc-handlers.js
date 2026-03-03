@@ -87,7 +87,7 @@ function getIconPath() {
 }
 function registerIpcHandlers() {
     electron_1.ipcMain.handle("app:get-version", () => electron_1.app.getVersion());
-    electron_1.ipcMain.handle("app:get-backend-port", () => (0, backend_1.getBackendPort)());
+    electron_1.ipcMain.handle("app:get-backend-port", () => (0, backend_1.getBackendPortAsync)());
     electron_1.ipcMain.handle("app:quit", () => {
         global.isQuitting = true;
         electron_1.app.quit();
@@ -238,7 +238,10 @@ function registerIpcHandlers() {
     });
     electron_1.ipcMain.handle("vad:stop", () => (0, vad_1.stopVAD)());
     electron_1.ipcMain.handle("updater:check", () => (0, updater_1.checkForUpdates)());
+    electron_1.ipcMain.handle("updater:download", () => (0, updater_1.downloadUpdate)());
     electron_1.ipcMain.handle("updater:install", () => (0, updater_1.installUpdate)());
+    electron_1.ipcMain.handle("updater:get-channel", () => (0, updater_1.getUpdateChannel)());
+    electron_1.ipcMain.handle("updater:set-channel", (_e, channel) => (0, updater_1.setUpdateChannel)(channel));
     electron_1.ipcMain.handle("context:get-last", () => {
         return (0, context_1.getStoredContext)();
     });

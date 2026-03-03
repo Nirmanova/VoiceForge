@@ -6,8 +6,9 @@ import { ProviderBar } from "@/components/provider-bar";
 import { Waveform } from "@/components/waveform";
 import { StatusIndicator } from "@/components/status-indicator";
 import { PipelineIndicator } from "@/components/pipeline-indicator";
-import { transcribe, processWithLLM, transcribeDual, analyzeContext } from "@/lib/api-client";
+import { transcribe, processWithLLM, processWithLLMStream, transcribeDual, analyzeContext } from "@/lib/api-client";
 import { buildDualSTTSystemPrompt, buildDualSTTUserMessage } from "@/lib/dual-stt-prompt";
+import { textSimilarity } from "@/lib/text-similarity";
 import { buildContextPrefix } from "@/lib/context-prompt";
 import { STT_PROVIDERS, LLM_PROVIDERS } from "@/lib/constants";
 import { matchesHotkey } from "@/lib/hotkey";
@@ -71,7 +72,10 @@ export function FloatingWidget({ onOpenSettings }: FloatingWidgetProps) {
   const settings = useSettingsStore();
   const addHistory = useHistoryStore((s) => s.addEntry);
   const chunksRef = useRef<Blob[]>([]);
+  const totalChunkSizeRef = useRef<number>(0);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const MAX_MEMORY_SIZE = 50 * 1024 * 1024; // 50MB
+  const MAX_UPLOAD_SIZE = 100 * 1024 * 1024; // 100MB
   const recordingStartFocusRef = useRef<number>(0);
   const shouldAutoPasteRef = useRef<boolean>(false);
   const [copied, setCopied] = useState(false);
@@ -118,10 +122,15 @@ export function FloatingWidget({ onOpenSettings }: FloatingWidgetProps) {
       });
 
       chunksRef.current = [];
+      totalChunkSizeRef.current = 0;
 
       mediaRecorder.ondataavailable = (e) => {
         if (e.data.size > 0) {
           chunksRef.current.push(e.data);
+          totalChunkSizeRef.current += e.data.size;
+          if (totalChunkSizeRef.current > MAX_MEMORY_SIZE) {
+            toast.warning("Recording is very large. Consider stopping soon.", { id: "large-recording", duration: 5000 });
+          }
         }
       };
 
@@ -189,6 +198,16 @@ export function FloatingWidget({ onOpenSettings }: FloatingWidgetProps) {
       return;
     }
 
+    if (audioBlob.size > MAX_UPLOAD_SIZE) {
+      recStore.setError(
+        `Recording too large (${(audioBlob.size / 1024 / 1024).toFixed(1)}MB). Maximum is 100MB.`
+      );
+      recStore.setState("error");
+      toast.error("Recording too large to process. Please record a shorter clip.");
+      _stopProcessingMutex = false;
+      return;
+    }
+
     // Always read settings fresh from the store so stale IPC callbacks
     // still pick up the user's current mode, provider, and API keys.
     const s = useSettingsStore.getState();
@@ -215,8 +234,11 @@ export function FloatingWidget({ onOpenSettings }: FloatingWidgetProps) {
           throw new Error(`No API key for ${secondarySTT?.name}. Go to Settings > API Keys.`);
         }
 
-        const timeout = s.advancedSettings.requestTimeout;
+        const sttTimeout = s.advancedSettings.sttTimeout ?? s.advancedSettings.requestTimeout;
+        const llmTimeout = s.advancedSettings.llmTimeout ?? s.advancedSettings.requestTimeout;
 
+        const llmProvider = LLM_PROVIDERS.find((p) => p.id === s.llmProvider);
+        const llmApiKeyForMerge = llmProvider ? (s.apiKeys[llmProvider.apiKeyName as keyof typeof s.apiKeys] || "") : "";
         const dualResult = await transcribeDual(
           audioBlob,
           s.sttProvider,
@@ -228,11 +250,15 @@ export function FloatingWidget({ onOpenSettings }: FloatingWidgetProps) {
           s.secondarySTTLanguage,
           secondaryApiKey,
           s.dictionary,
-          timeout,
+          sttTimeout,
           s.audioSettings.enhanceAudioQuality,
           s.advancedSettings.smartPostProcessing,
           s.selectedModeId,
           s.audioSettings.silenceRemovalSensitivity,
+          s.llmProvider,
+          s.llmModel,
+          llmApiKeyForMerge,
+          llmTimeout,
         );
 
         if (dualResult.audio_stats) {
@@ -276,7 +302,7 @@ export function FloatingWidget({ onOpenSettings }: FloatingWidgetProps) {
           const llmApiKey = s.apiKeys[llmApiKeyName] || "";
           if (!llmApiKey) throw new Error(`No API key for ${llmProvider?.name}.`);
 
-          const llmResult = await processWithLLM(fallbackTranscript, s.llmProvider, s.llmModel, fb1Ctx + selectedMode.systemPrompt, llmApiKey, s.dictionary, timeout);
+          const llmResult = await processWithLLM(fallbackTranscript, s.llmProvider, s.llmModel, fb1Ctx + selectedMode.systemPrompt, llmApiKey, s.dictionary, llmTimeout);
           if (llmResult.usage) recStore.setTokenUsage(llmResult.usage);
           recStore.setProcessedText(llmResult.processed_text);
           recStore.setState("done");
@@ -310,7 +336,7 @@ export function FloatingWidget({ onOpenSettings }: FloatingWidgetProps) {
           const llmApiKey = s.apiKeys[llmApiKeyName] || "";
           if (!llmApiKey) throw new Error(`No API key for ${llmProvider?.name}.`);
 
-          const llmResult = await processWithLLM(fallbackTranscript, s.llmProvider, s.llmModel, fb2Ctx + selectedMode.systemPrompt, llmApiKey, s.dictionary, timeout);
+          const llmResult = await processWithLLM(fallbackTranscript, s.llmProvider, s.llmModel, fb2Ctx + selectedMode.systemPrompt, llmApiKey, s.dictionary, llmTimeout);
           if (llmResult.usage) recStore.setTokenUsage(llmResult.usage);
           recStore.setProcessedText(llmResult.processed_text);
           recStore.setState("done");
@@ -323,11 +349,70 @@ export function FloatingWidget({ onOpenSettings }: FloatingWidgetProps) {
         // ==================== BOTH SUCCEEDED — MERGE + PROCESS ====================
         recStore.setRawTranscript(primaryTranscript);
         recStore.setLastSTT(s.sttProvider, s.sttModel, s.sttLanguage);
-        if (isElectron()) electronAPI()?.updatePillState?.({ state: "processing", step: "Optimising..." });
-        recStore.setState("processing");
 
         const selectedMode = s.modes.find((m) => m.id === s.selectedModeId);
         const modePrompt = selectedMode?.systemPrompt || "";
+
+        // Backend consensus merge: use merged_transcript when present (fast_path or backend LLM merge)
+        if (dualResult.merged_transcript && dualResult.merge_path) {
+          const merged = dualResult.merged_transcript;
+          recStore.setRawTranscript(merged);
+          if (!selectedMode || selectedMode.id === "raw" || !modePrompt) {
+            recStore.setProcessedText(merged);
+            recStore.setState("done");
+            addHistoryEntry(merged, merged);
+            await handleAutoCopy(merged);
+            toast.success(dualResult.merge_path === "fast_path" ? "Dual STT complete (fast path)." : "Dual STT complete (LLM merge).");
+            return;
+          }
+          if (isElectron()) electronAPI()?.updatePillState?.({ state: "processing", step: "Optimising..." });
+          recStore.setState("processing");
+          const mergeCtx = await getContextPrefixIfEnabled();
+          const llmProviderForMode = LLM_PROVIDERS.find((p) => p.id === s.llmProvider);
+          const llmApiKeyForMode = llmProviderForMode ? (s.apiKeys[llmProviderForMode.apiKeyName as keyof typeof s.apiKeys] || "") : "";
+          if (!llmApiKeyForMode) throw new Error(`No API key for ${llmProviderForMode?.name}. Go to Settings > API Keys.`);
+          const llmResult = await processWithLLM(merged, s.llmProvider, s.llmModel, mergeCtx + modePrompt, llmApiKeyForMode, s.dictionary, llmTimeout);
+          if (llmResult.usage) recStore.setTokenUsage(llmResult.usage);
+          recStore.setProcessedText(llmResult.processed_text);
+          recStore.setState("done");
+          addHistoryEntry(merged, llmResult.processed_text);
+          await handleAutoCopy(llmResult.processed_text);
+          toast.success("Dual STT processing complete!");
+          return;
+        }
+
+        // Similarity skip: if transcripts are very similar, skip LLM merge and use primary (with optional mode LLM)
+        const similarity = textSimilarity(primaryTranscript, secondaryTranscript);
+        if (similarity >= 0.9) {
+          if (isElectron()) electronAPI()?.updatePillState?.({ state: "processing", step: "Optimising..." });
+          recStore.setState("processing");
+          if (!selectedMode || selectedMode.id === "raw" || !modePrompt) {
+            recStore.setProcessedText(primaryTranscript);
+            recStore.setState("done");
+            addHistoryEntry(primaryTranscript, primaryTranscript);
+            await handleAutoCopy(primaryTranscript);
+            toast.success("Transcripts very similar; using primary.");
+            return;
+          }
+          const llmProvider = LLM_PROVIDERS.find((p) => p.id === s.llmProvider);
+          const llmApiKeyName = llmProvider?.apiKeyName as keyof typeof s.apiKeys;
+          const llmApiKey = s.apiKeys[llmApiKeyName] || "";
+          if (!llmApiKey) {
+            throw new Error(`No API key for ${llmProvider?.name}. Go to Settings > API Keys.`);
+          }
+          const skipCtx = await getContextPrefixIfEnabled();
+          const llmResult = await processWithLLM(primaryTranscript, s.llmProvider, s.llmModel, skipCtx + modePrompt, llmApiKey, s.dictionary, llmTimeout);
+          if (llmResult.usage) recStore.setTokenUsage(llmResult.usage);
+          recStore.setProcessedText(llmResult.processed_text);
+          recStore.setState("done");
+          addHistoryEntry(primaryTranscript, llmResult.processed_text);
+          await handleAutoCopy(llmResult.processed_text);
+          toast.success("Transcripts very similar; processed primary with mode.");
+          return;
+        }
+
+        if (isElectron()) electronAPI()?.updatePillState?.({ state: "processing", step: "Optimising..." });
+        recStore.setState("processing");
 
         const llmProvider = LLM_PROVIDERS.find((p) => p.id === s.llmProvider);
         const llmApiKeyName = llmProvider?.apiKeyName as keyof typeof s.apiKeys;
@@ -351,28 +436,48 @@ export function FloatingWidget({ onOpenSettings }: FloatingWidgetProps) {
           secondaryTranscript
         );
 
-        const llmResult = await processWithLLM(
+        // Graceful merge on timeout: race with timeout, fallback to primary on timeout
+        const mergePromise = processWithLLM(
           dualUserMessage,
           s.llmProvider,
           s.llmModel,
           dualSystemPrompt,
           llmApiKey,
           [],
-          timeout
+          llmTimeout
         );
+        const timeoutMs = (llmTimeout + 5) * 1000;
+        const timeoutPromise = new Promise<never>((_, reject) => {
+          setTimeout(() => reject(new Error("Merge timed out")), timeoutMs);
+        });
+        let llmResult: Awaited<ReturnType<typeof processWithLLM>> | null = null;
+        try {
+          llmResult = await Promise.race([mergePromise, timeoutPromise]);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : "Merge failed";
+          if (msg.includes("timed out")) {
+            toast.warning("Merge timed out; showing primary transcript.");
+            recStore.setProcessedText(primaryTranscript);
+            recStore.setState("done");
+            addHistoryEntry(primaryTranscript, primaryTranscript);
+            await handleAutoCopy(primaryTranscript);
+            return;
+          }
+          throw err;
+        }
 
-        if (llmResult.fallback) {
+        if (llmResult!.fallback) {
           toast.warning("LLM merge failed. Showing primary transcript.");
         }
-        if (llmResult.usage) {
-          recStore.setTokenUsage(llmResult.usage);
+        if (llmResult!.usage) {
+          recStore.setTokenUsage(llmResult!.usage);
         }
 
-        recStore.setProcessedText(llmResult.processed_text);
+        recStore.setProcessedText(llmResult!.processed_text);
         recStore.setState("done");
-        addHistoryEntry(primaryTranscript, llmResult.processed_text);
-        await handleAutoCopy(llmResult.processed_text);
-        if (!llmResult.fallback) {
+        addHistoryEntry(primaryTranscript, llmResult!.processed_text);
+        await handleAutoCopy(llmResult!.processed_text);
+        if (!llmResult!.fallback) {
           toast.success("Dual STT processing complete!");
         }
         return;
@@ -390,7 +495,8 @@ export function FloatingWidget({ onOpenSettings }: FloatingWidgetProps) {
         throw new Error(`No API key set for ${sttProvider?.name || s.sttProvider}. Go to Settings > API Keys.`);
       }
 
-      const timeout = s.advancedSettings.requestTimeout;
+      const sttTimeout = s.advancedSettings.sttTimeout ?? s.advancedSettings.requestTimeout;
+      const llmTimeout = s.advancedSettings.llmTimeout ?? s.advancedSettings.requestTimeout;
 
       const sttResult = await transcribe(
         audioBlob,
@@ -399,7 +505,7 @@ export function FloatingWidget({ onOpenSettings }: FloatingWidgetProps) {
         s.sttLanguage,
         sttApiKey,
         s.dictionary,
-        timeout,
+        sttTimeout,
         s.audioSettings.enhanceAudioQuality,
         s.advancedSettings.smartPostProcessing,
         s.selectedModeId,
@@ -446,15 +552,33 @@ export function FloatingWidget({ onOpenSettings }: FloatingWidgetProps) {
         throw new Error(`No API key set for ${llmProvider?.name || s.llmProvider}. Go to Settings > API Keys.`);
       }
 
-      const llmResult = await processWithLLM(
-        rawTranscript,
-        s.llmProvider,
-        s.llmModel,
-        contextPrefix + selectedMode.systemPrompt,
-        llmApiKey,
-        s.dictionary,
-        timeout
-      );
+      let llmResult: Awaited<ReturnType<typeof processWithLLM>>;
+      if (s.llmProvider === "groq") {
+        let accumulated = "";
+        llmResult = await processWithLLMStream(
+          rawTranscript,
+          s.llmProvider,
+          s.llmModel,
+          contextPrefix + selectedMode.systemPrompt,
+          llmApiKey,
+          s.dictionary,
+          llmTimeout,
+          (delta) => {
+            accumulated += delta;
+            recStore.setProcessedText(accumulated);
+          }
+        );
+      } else {
+        llmResult = await processWithLLM(
+          rawTranscript,
+          s.llmProvider,
+          s.llmModel,
+          contextPrefix + selectedMode.systemPrompt,
+          llmApiKey,
+          s.dictionary,
+          llmTimeout
+        );
+      }
 
       if (llmResult.fallback) {
         toast.warning("Post-processing failed. Showing raw transcript instead.");
@@ -501,7 +625,9 @@ export function FloatingWidget({ onOpenSettings }: FloatingWidgetProps) {
 
     if (isElectron()) {
       const api = electronAPI();
-      console.log("[VoiceForge] handleAutoCopy Electron path, shouldAutoPasteRef.current =", shouldAutoPasteRef.current);
+      const autoPasteMode = (await api?.getSetting?.("desktop:autoPaste")) as string | undefined;
+      const wantCursorPaste = autoPasteMode !== "clipboard"; // "cursor" or undefined = try paste
+      console.log("[VoiceForge] handleAutoCopy Electron path, shouldAutoPasteRef.current =", shouldAutoPasteRef.current, "autoPasteMode =", autoPasteMode);
 
       // Try renderer clipboard — this WILL fail if the window is not focused (external hotkey path).
       // That's OK: paste:execute in the main process writes to clipboard as its first step.
@@ -516,7 +642,7 @@ export function FloatingWidget({ onOpenSettings }: FloatingWidgetProps) {
         await api?.updatePillState?.({ state: "done", text: text.slice(0, 40) + (text.length > 40 ? "..." : "") });
       } catch {}
 
-      if (shouldAutoPasteRef.current && api?.pasteAtCursor) {
+      if (wantCursorPaste && shouldAutoPasteRef.current && api?.pasteAtCursor) {
         console.log("[VoiceForge] handleAutoCopy calling pasteAtCursor (hotkey-from-external path)");
         try {
           const result = await api.pasteAtCursor(text);
@@ -533,7 +659,7 @@ export function FloatingWidget({ onOpenSettings }: FloatingWidgetProps) {
           }
         }
       } else {
-        console.log("[VoiceForge] handleAutoCopy clipboard-only (in-app or autoPaste off)");
+        console.log("[VoiceForge] handleAutoCopy clipboard-only (autoPaste=clipboard, or in-app, or paste skipped)");
         if (showCopyNotification) {
           toast.success("Copied to clipboard — press Ctrl+V to paste.", { duration: 3000 });
         }
@@ -614,7 +740,8 @@ export function FloatingWidget({ onOpenSettings }: FloatingWidgetProps) {
         s.sttModel !== lastSTTModel ||
         s.sttLanguage !== lastSTTLanguage);
 
-    const timeout = s.advancedSettings.requestTimeout;
+    const sttTimeout = s.advancedSettings.sttTimeout ?? s.advancedSettings.requestTimeout;
+    const llmTimeout = s.advancedSettings.llmTimeout ?? s.advancedSettings.requestTimeout;
     let currentRawTranscript = rawTranscript;
 
     if (sttChanged) {
@@ -635,7 +762,7 @@ export function FloatingWidget({ onOpenSettings }: FloatingWidgetProps) {
           s.sttLanguage,
           sttApiKey,
           s.dictionary,
-          timeout,
+          sttTimeout,
           s.audioSettings.enhanceAudioQuality,
           s.advancedSettings.smartPostProcessing,
           s.selectedModeId,
@@ -682,7 +809,7 @@ export function FloatingWidget({ onOpenSettings }: FloatingWidgetProps) {
         reprocessCtx + selectedMode.systemPrompt,
         llmApiKey,
         s.dictionary,
-        timeout
+        llmTimeout
       );
 
       if (result.fallback) {

@@ -36,6 +36,9 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.discoverBackendPort = discoverBackendPort;
+exports.getBackendPortAsync = getBackendPortAsync;
+exports.startBackendIfNotRunning = startBackendIfNotRunning;
 exports.startBackend = startBackend;
 exports.waitForBackend = waitForBackend;
 exports.stopBackend = stopBackend;
@@ -104,7 +107,7 @@ async function tryStartPythonBackend(port) {
 }
 function tryStartBundledBackend(port) {
     const resourcesPath = process.resourcesPath;
-    const backendExe = path.join(resourcesPath, "backend", "backend.exe");
+    const backendExe = path.join(resourcesPath, "backend", "VoiceForge-Backend.exe");
     const logPath = path.join(getLogDir(), "backend.log");
     const logStream = fs.createWriteStream(logPath, { flags: "a" });
     const env = {
@@ -125,15 +128,61 @@ function tryStartBundledBackend(port) {
     });
     return proc;
 }
+/** Probe 8000, 8001, 8002 and set currentPort to the first that responds. Used when SKIP_BACKEND (e.g. .bat or dev). */
+async function discoverBackendPort() {
+    for (const port of PORTS_TO_TRY) {
+        if (await isPortInUse(port)) {
+            currentPort = port;
+            store.set("backendPort", port);
+            return port;
+        }
+    }
+    currentPort = PORTS_TO_TRY[0];
+    store.set("backendPort", currentPort);
+    return currentPort;
+}
+const DISCOVERY_CACHE_MS = 2000;
+let lastDiscoveryTime = 0;
+let lastDiscoveredPort = null;
+/** When SKIP_BACKEND, run discovery (cached 2s) so renderer gets the port where backend is actually listening. */
+async function getBackendPortAsync() {
+    if (process.env.SKIP_BACKEND === "true") {
+        const now = Date.now();
+        if (now - lastDiscoveryTime > DISCOVERY_CACHE_MS || lastDiscoveredPort === null) {
+            lastDiscoveredPort = await discoverBackendPort();
+            lastDiscoveryTime = now;
+        }
+        return lastDiscoveredPort;
+    }
+    return getBackendPort();
+}
+/** When SKIP_BACKEND and not packaged, start Python backend if not already running (e.g. "npm run dev" without .bat). */
+async function startBackendIfNotRunning() {
+    if (process.env.SKIP_BACKEND !== "true" || electron_1.app.isPackaged)
+        return false;
+    for (const port of PORTS_TO_TRY) {
+        if (await isPortInUse(port)) {
+            currentPort = port;
+            store.set("backendPort", port);
+            return true;
+        }
+    }
+    for (const port of PORTS_TO_TRY) {
+        try {
+            backendProcess = await tryStartPythonBackend(port);
+            currentPort = port;
+            store.set("backendPort", port);
+            return true;
+        }
+        catch (e) {
+            (0, utils_1.logger)("warn", "Backend start failed for port " + port, e);
+        }
+    }
+    return false;
+}
 async function startBackend() {
     if (process.env.SKIP_BACKEND === "true") {
-        const existingPort = store.get("backendPort");
-        if (existingPort != null) {
-            currentPort = existingPort;
-            return;
-        }
-        currentPort = PORTS_TO_TRY[0];
-        store.set("backendPort", currentPort);
+        await discoverBackendPort();
         return;
     }
     for (const port of PORTS_TO_TRY) {

@@ -96,7 +96,7 @@ function showPill(): void {
   }
 }
 
-function sendPillState(state: { state: string; text?: string; step?: string; message?: string }): void {
+function sendPillState(state: { state: string; duration?: number; text?: string; step?: string; message?: string }): void {
   if (pillWindowRef) {
     const pill = pillWindowRef();
     if (pill && !pill.isDestroyed()) {
@@ -135,6 +135,7 @@ export function registerHotkeys(settings?: HotkeySettings): { ok: boolean; faile
       action: () => {
         const recording = isRecordingRef();
         if (recording) {
+          _hotkeyLock = false;
           if (setRecordingStateRef) setRecordingStateRef(false);
           sendToRenderer("recording:stop");
         } else {
@@ -171,7 +172,7 @@ export function registerHotkeys(settings?: HotkeySettings): { ok: boolean; faile
             clearStoredContext();
             showPill();
           }
-          sendPillState({ state: "recording", duration: 0 } as { state: string; duration?: number });
+          sendPillState({ state: "recording", duration: 0 });
           sendToRenderer("recording:start", !isExternal);
         }
       },

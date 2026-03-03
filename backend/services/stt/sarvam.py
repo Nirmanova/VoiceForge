@@ -14,6 +14,7 @@ Key changes vs. the previous version:
     post-processor to correct accent-related STT artefacts downstream.
 """
 
+import asyncio
 import httpx
 import os
 import tempfile
@@ -26,6 +27,7 @@ try:
 except ImportError:
     PYDUB_AVAILABLE = False
 
+from services.audio_processor import WAV_CHANNELS, WAV_SAMPLE_RATE, WAV_SAMPLE_WIDTH
 from services.http_utils import request_with_retry
 
 # Sarvam REST API limits chunks to ~30 s; we split at 25 s to be safe.
@@ -203,13 +205,24 @@ async def transcribe(
     try:
         for chunk in chunks:
             chunk_path = os.path.join(temp_dir, f"chunk_{uuid.uuid4().hex}.wav")
-            chunk.export(chunk_path, format="wav", parameters=["-ar", "16000", "-ac", "1"])
+            chunk = (
+                chunk.set_frame_rate(WAV_SAMPLE_RATE)
+                .set_channels(WAV_CHANNELS)
+                .set_sample_width(WAV_SAMPLE_WIDTH)
+            )
+            chunk.export(chunk_path, format="wav")
             chunk_files.append(chunk_path)
 
-        for chunk_path in chunk_files:
-            chunk_transcript = await _transcribe_single(chunk_path, model, language, api_key, mode, timeout)
-            if chunk_transcript:
-                transcripts.append(chunk_transcript)
+        tasks = [
+            _transcribe_single(cp, model, language, api_key, mode, timeout)
+            for cp in chunk_files
+        ]
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        for r in results:
+            if isinstance(r, Exception):
+                continue
+            if r:
+                transcripts.append(r)
 
         return {
             "transcript": " ".join(transcripts),

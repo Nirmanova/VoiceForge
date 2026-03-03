@@ -16,17 +16,20 @@ objShell.Run "taskkill /F /IM python.exe /T", 0, True
 objShell.Run "taskkill /F /IM electron.exe /T", 0, True
 WScript.Sleep 1000
 
-' ── 2. Install / update Python dependencies (hidden, wait) ──
+' ── 2. Ensure node_modules exist (hidden, wait) so npm run works on first launch ──
+objShell.Run "cmd /c cd /d """ & strDir & """ && npm install", 0, True
+
+' ── 3. Install / update Python dependencies (hidden, wait) ──
 objShell.Run "cmd /c cd /d """ & strDir & """ && pip install -r backend\requirements.txt -q", 0, True
 
-' ── 3. Start Python backend (hidden, don't wait) ──
+' ── 4. Start Python backend (hidden, don't wait) ──
 objShell.Run "cmd /c cd /d """ & strDir & "\backend"" && python main.py", 0, False
 WScript.Sleep 3000
 
-' ── 4. Start Vite dev server (hidden, don't wait) ──
+' ── 5. Start Vite dev server (hidden, don't wait) ──
 objShell.Run "cmd /c cd /d """ & strDir & """ && npm run dev:vite", 0, False
 
-' ── 5. Poll until Vite is ready (HTTP check, max 60 s) ──
+' ── 6. Poll until Vite is ready (HTTP check, max 60 s) ──
 Dim viteReady, attempts
 viteReady = False
 attempts  = 0
@@ -55,7 +58,7 @@ If Not viteReady Then
     WScript.Quit 1
 End If
 
-' ── 6. Build Electron main process (hidden, wait for completion) ──
+' ── 7. Build Electron main process (hidden, wait for completion) ──
 buildResult = objShell.Run("cmd /c cd /d """ & strDir & """ && npm run build:electron", 0, True)
 
 If buildResult <> 0 Then
@@ -66,11 +69,11 @@ If buildResult <> 0 Then
     WScript.Quit 1
 End If
 
-' ── 7. Launch Electron (hidden cmd, Electron GUI appears normally) ──
+' ── 8. Launch Electron (hidden cmd, Electron GUI appears normally) ──
 '    This blocks until the user closes the Electron window.
 objShell.Run "cmd /c cd /d """ & strDir & """ && npm run dev:electron", 0, True
 
-' ── 8. Cleanup when Electron exits ──
+' ── 9. Cleanup when Electron exits ──
 CleanupAll
 WScript.Quit 0
 

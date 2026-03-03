@@ -1,5 +1,6 @@
-import { useRef, useState } from "react";
+import { useRef, useState, useEffect } from "react";
 import { Download, Upload, RotateCcw, Eye, Shield } from "lucide-react";
+import { electronAPI, isElectron } from "@/lib/electron";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -23,6 +24,13 @@ export function AdvancedTab() {
   const [exportDialogOpen, setExportDialogOpen] = useState(false);
   const [consentDialogOpen, setConsentDialogOpen] = useState(false);
   const [pendingContextLevel, setPendingContextLevel] = useState<ContextLevel | null>(null);
+  const [updateChannel, setUpdateChannelState] = useState<"stable" | "beta">("stable");
+
+  useEffect(() => {
+    if (isElectron() && electronAPI()?.getUpdateChannel) {
+      electronAPI()!.getUpdateChannel().then((ch) => setUpdateChannelState(ch));
+    }
+  }, []);
 
   const doExport = (includeKeys: boolean) => {
     const state = useSettingsStore.getState();
@@ -48,7 +56,7 @@ export function AdvancedTab() {
       secondarySTTLanguage: state.secondarySTTLanguage,
       apiKeys: includeKeys
         ? state.apiKeys
-        : { sarvam: "", elevenlabs: "", openai: "", gemini: "", groq: "", anthropic: "" },
+        : { sarvam: "", elevenlabs: "", openai: "", gemini: "", groq: "", anthropic: "", local_whisper: "", indic_whisper: "" },
     };
     const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
@@ -69,7 +77,7 @@ export function AdvancedTab() {
       try {
         const data = JSON.parse(event.target?.result as string);
         if (data.apiKeys) {
-          const keys = ["sarvam", "elevenlabs", "openai", "gemini", "groq", "anthropic"] as const;
+          const keys = ["sarvam", "elevenlabs", "openai", "gemini", "groq", "anthropic", "local_whisper", "indic_whisper"] as const;
           keys.forEach((key) => {
             if (data.apiKeys[key]) store.setApiKey(key, data.apiKeys[key] as string);
           });
@@ -120,19 +128,72 @@ export function AdvancedTab() {
       </div>
 
       <div className="space-y-6">
-        <div className="space-y-2">
-          <Label htmlFor="timeout">Request Timeout (seconds)</Label>
-          <Input
-            id="timeout"
-            type="number"
-            min={5}
-            max={300}
-            value={advancedSettings.requestTimeout}
-            onChange={(e) => setAdvancedSettings({ requestTimeout: Number(e.target.value) })}
-            className="w-32"
-          />
-          <p className="text-xs text-muted-foreground">Maximum time to wait for API responses</p>
+        <div className="space-y-4">
+          <div className="space-y-2">
+            <Label htmlFor="stt-timeout">STT Timeout (seconds)</Label>
+            <Input
+              id="stt-timeout"
+              type="number"
+              min={10}
+              max={300}
+              value={advancedSettings.sttTimeout ?? advancedSettings.requestTimeout}
+              onChange={(e) => setAdvancedSettings({ sttTimeout: Number(e.target.value) })}
+              className="w-32"
+            />
+            <p className="text-xs text-muted-foreground">Max time for transcription (STT) API calls</p>
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="llm-timeout">LLM Timeout (seconds)</Label>
+            <Input
+              id="llm-timeout"
+              type="number"
+              min={5}
+              max={120}
+              value={advancedSettings.llmTimeout ?? advancedSettings.requestTimeout}
+              onChange={(e) => setAdvancedSettings({ llmTimeout: Number(e.target.value) })}
+              className="w-32"
+            />
+            <p className="text-xs text-muted-foreground">Max time for post-processing (LLM) API calls</p>
+          </div>
         </div>
+
+        {isElectron() && electronAPI()?.getUpdateChannel && (
+          <>
+            <Separator />
+            <div className="space-y-2">
+              <Label>Updates</Label>
+              <p className="text-xs text-muted-foreground">Choose which update channel to use</p>
+              <div className="flex gap-4">
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="updateChannel"
+                    checked={updateChannel === "stable"}
+                    onChange={() => {
+                      setUpdateChannelState("stable");
+                      electronAPI()?.setUpdateChannel("stable");
+                    }}
+                    className="rounded-full border-input"
+                  />
+                  <span className="text-sm">Stable</span>
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="updateChannel"
+                    checked={updateChannel === "beta"}
+                    onChange={() => {
+                      setUpdateChannelState("beta");
+                      electronAPI()?.setUpdateChannel("beta");
+                    }}
+                    className="rounded-full border-input"
+                  />
+                  <span className="text-sm">Beta</span>
+                </label>
+              </div>
+            </div>
+          </>
+        )}
 
         <div className="flex items-center justify-between">
           <div className="space-y-0.5">

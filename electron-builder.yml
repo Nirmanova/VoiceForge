@@ -14,18 +14,22 @@ files:
   - package.json
 
 extraResources:
-  - from: backend/
+  - from: dist-backend/
     to: backend/
     filter:
-      - "**/*"
-      - "!**/__pycache__/**"
-      - "!**/*.pyc"
+      - "VoiceForge-Backend.exe"
 
 win:
   target:
     - target: nsis
       arch: [x64]
   icon: build/icon.ico
+  requestedExecutionLevel: asInvoker
+  # Code signing (optional): set env WIN_CSC_LINK to path to .pfx and WIN_CSC_KEY_PASSWORD to password
+  certificateFile: "${env.WIN_CSC_LINK}"
+  certificatePassword: "${env.WIN_CSC_KEY_PASSWORD}"
+  signingHashAlgorithms: ["sha256"]
+  signDlls: false
 
 nsis:
   oneClick: false
@@ -34,11 +38,11 @@ nsis:
   createStartMenuShortcut: true
   shortcutName: VoiceForge
   runAfterFinish: true
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
 
 publish:
   provider: github
-  owner: YOUR_GITHUB_USERNAME
-  repo: voiceforge-releases
-
-electronDownload:
-  mirror: https://npmmirror.com/mirrors/electron/
+  owner: Nirmanova
+  repo: VoiceForge
+  releaseType: release

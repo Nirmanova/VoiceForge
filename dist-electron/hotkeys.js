@@ -127,6 +127,7 @@ function registerHotkeys(settings) {
             action: () => {
                 const recording = isRecordingRef();
                 if (recording) {
+                    _hotkeyLock = false;
                     if (setRecordingStateRef)
                         setRecordingStateRef(false);
                     sendToRenderer("recording:stop");

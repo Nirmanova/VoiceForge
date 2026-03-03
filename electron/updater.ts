@@ -2,13 +2,25 @@ import { autoUpdater } from "electron-updater";
 import { BrowserWindow, Notification } from "electron";
 import * as path from "path";
 import { app } from "electron";
+import Store from "electron-store";
 import { logger } from "./utils";
 
 const CHECK_DELAY_MS = 10_000;
 const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
+const updateChannelStore = new Store<{ updateChannel?: "stable" | "beta" }>({ name: "voiceforge-app" });
+
 let mainWindowRef: BrowserWindow | null = null;
 let checkInterval: ReturnType<typeof setInterval> | null = null;
+
+export function setUpdateChannel(channel: "stable" | "beta"): void {
+  updateChannelStore.set("updateChannel", channel);
+  autoUpdater.channel = channel;
+}
+
+export function getUpdateChannel(): "stable" | "beta" {
+  return (updateChannelStore.get("updateChannel") as "stable" | "beta") ?? "stable";
+}
 
 function send(channel: string, ...args: unknown[]): void {
   if (mainWindowRef && !mainWindowRef.isDestroyed()) {
@@ -28,6 +40,7 @@ export function setMainWindowRef(win: BrowserWindow | null): void {
 export function setupUpdater(): void {
   if (!app.isPackaged) return;
 
+  autoUpdater.channel = getUpdateChannel();
   autoUpdater.autoDownload = false;
   autoUpdater.autoInstallOnAppQuit = true;
 

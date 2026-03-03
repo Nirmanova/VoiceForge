@@ -1,22 +1,28 @@
 import { useState } from "react";
-import { Plus, Pencil, Trash2, RotateCcw, Copy } from "lucide-react";
+import { Plus, Pencil, Trash2, RotateCcw, Copy, Play } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { useSettingsStore } from "@/stores/settings-store";
+import { processWithLLM } from "@/lib/api-client";
+import { LLM_PROVIDERS } from "@/lib/constants";
 import { toast } from "sonner";
 import type { Mode } from "@/types";
 
+const PROMPT_TEST_SAMPLE = "This is a sample transcript with some um filler words and missing punctuation can you clean it up";
+
 export function ModesTab() {
-  const { modes, addMode, updateMode, deleteMode, resetMode } = useSettingsStore();
+  const { modes, addMode, updateMode, deleteMode, resetMode, llmProvider, llmModel, apiKeys, dictionary, advancedSettings } = useSettingsStore();
   const [editing, setEditing] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [formName, setFormName] = useState("");
   const [formIcon, setFormIcon] = useState("📝");
   const [formPrompt, setFormPrompt] = useState("");
+  const [testLoading, setTestLoading] = useState(false);
+  const [testResult, setTestResult] = useState<string | null>(null);
 
   const startCreate = () => {
     setCreating(true);
@@ -84,6 +90,41 @@ export function ModesTab() {
   const handleCancel = () => {
     setEditing(null);
     setCreating(false);
+    setTestResult(null);
+  };
+
+  const handleTestPrompt = async () => {
+    if (!formPrompt.trim()) {
+      toast.error("Enter a system prompt first");
+      return;
+    }
+    const provider = LLM_PROVIDERS.find((p) => p.id === llmProvider);
+    const apiKey = provider ? apiKeys[provider.apiKeyName as keyof typeof apiKeys] || "" : "";
+    if (!apiKey) {
+      toast.error(`Set API key for ${provider?.name || llmProvider} in API Keys tab`);
+      return;
+    }
+    setTestLoading(true);
+    setTestResult(null);
+    try {
+      const llmTimeout = advancedSettings.llmTimeout ?? advancedSettings.requestTimeout ?? 30;
+      const result = await processWithLLM(
+        PROMPT_TEST_SAMPLE,
+        llmProvider,
+        llmModel,
+        formPrompt,
+        apiKey,
+        dictionary,
+        llmTimeout,
+      );
+      setTestResult(result.processed_text);
+      toast.success("Prompt test complete");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Test failed");
+      setTestResult(null);
+    } finally {
+      setTestLoading(false);
+    }
   };
 
   const showForm = editing !== null || creating;
@@ -132,6 +173,24 @@ export function ModesTab() {
               placeholder="Enter system prompt for this mode..."
               rows={6}
             />
+            {formPrompt.trim() && (
+              <div className="space-y-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={handleTestPrompt}
+                  disabled={testLoading}
+                >
+                  {testLoading ? "Testing…" : <><Play className="h-3 w-3 mr-1" /> Test prompt</>}
+                </Button>
+                {testResult !== null && (
+                  <div className="rounded border bg-muted/30 p-3 text-sm">
+                    <p className="text-xs font-medium text-muted-foreground mb-1">Sample output</p>
+                    <p className="whitespace-pre-wrap">{testResult}</p>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
           <div className="flex gap-2 justify-end">
             <Button variant="outline" size="sm" onClick={handleCancel}>Cancel</Button>

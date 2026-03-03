@@ -9,6 +9,22 @@ To start the full app with one double-click (Vite + Backend + Electron):
 1. Double-click **StartVoiceForge.bat** in the project root. It will start the Vite dev server and Python backend in the background, then build and launch Electron.
 2. For a desktop shortcut: right-click **StartVoiceForge.bat** → **Send to** → **Desktop (create shortcut)**. You can then launch VoiceForge from the desktop icon.
 
+## Building for distribution
+
+### Full installer (with bundled backend)
+
+1. Build the Python backend into a single exe: `npm run build:backend` (requires PyInstaller: `pip install pyinstaller`). This creates `dist-backend/VoiceForge-Backend.exe`.
+2. Build the app and create the Windows installer: `npm run dist:full` (or `npm run build` then `electron-builder --win`).
+
+### Windows code signing (optional)
+
+To sign the installer and avoid SmartScreen warnings, set these environment variables before running electron-builder:
+
+- **WIN_CSC_LINK** — path to your `.pfx` code signing certificate file.
+- **WIN_CSC_KEY_PASSWORD** — password for the certificate.
+
+If these are not set, the build completes but the installer will be unsigned.
+
 ---
 
 # React + TypeScript + Vite

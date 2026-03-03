@@ -61,7 +61,10 @@ export interface ElectronAPI {
   startVAD: (deviceId?: string) => Promise<void>;
   stopVAD: () => Promise<void>;
   checkForUpdates: () => Promise<void>;
+  downloadUpdate: () => Promise<void>;
   installUpdate: () => Promise<void>;
+  getUpdateChannel: () => Promise<"stable" | "beta">;
+  setUpdateChannel: (channel: "stable" | "beta") => Promise<void>;
   getLastContext: () => Promise<{
     app: { appName: string; windowTitle: string; isBrowser: boolean } | null;
     screen: { imageBase64: string; width: number; height: number } | null;

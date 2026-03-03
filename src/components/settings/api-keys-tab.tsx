@@ -1,27 +1,30 @@
 import { useState } from "react";
-import { Eye, EyeOff, CheckCircle, XCircle, Loader2 } from "lucide-react";
+import { Eye, EyeOff, CheckCircle, XCircle, Loader2, Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useSettingsStore } from "@/stores/settings-store";
-import { testApiKey } from "@/lib/api-client";
+import { testApiKey, installLocalWhisper, installIndicWhisper } from "@/lib/api-client";
 import { toast } from "sonner";
 
-type ApiKeyName = "sarvam" | "elevenlabs" | "openai" | "gemini" | "groq" | "anthropic";
+type ApiKeyName = "sarvam" | "elevenlabs" | "openai" | "gemini" | "groq" | "anthropic" | "local_whisper" | "indic_whisper";
 
 const PROVIDERS: { key: ApiKeyName; name: string; type: "stt" | "llm" }[] = [
   { key: "sarvam", name: "Sarvam", type: "stt" },
   { key: "elevenlabs", name: "ElevenLabs", type: "stt" },
   { key: "openai", name: "OpenAI", type: "stt" },
   { key: "gemini", name: "Gemini", type: "stt" },
-  { key: "groq", name: "Groq", type: "llm" },
+  { key: "groq", name: "Groq (STT & LLM)", type: "llm" },
+  { key: "local_whisper", name: "Local Whisper (no key)", type: "stt" },
+  { key: "indic_whisper", name: "IndicWhisper (no key)", type: "stt" },
   { key: "anthropic", name: "Anthropic", type: "llm" },
 ];
 
 export function ApiKeysTab() {
-  const { apiKeys, setApiKey } = useSettingsStore();
+  const { apiKeys, setApiKey, sttProvider, sttModel } = useSettingsStore();
   const [visible, setVisible] = useState<Record<string, boolean>>({});
   const [testing, setTesting] = useState<Record<string, boolean>>({});
+  const [installing, setInstalling] = useState<"local_whisper" | "indic_whisper" | null>(null);
   const [status, setStatus] = useState<Record<string, "valid" | "invalid" | null>>({});
 
   const toggleVisibility = (key: string) => {
@@ -44,11 +47,47 @@ export function ApiKeysTab() {
       } else {
         toast.error(result.message || "Invalid API key");
       }
-    } catch {
+    } catch (e) {
       setStatus((prev) => ({ ...prev, [provider]: "invalid" as const }));
-      toast.error("Failed to test API key");
+      const msg = e instanceof Error ? e.message : "Failed to test API key";
+      toast.error(msg, { duration: 6000 });
     } finally {
       setTesting((prev) => ({ ...prev, [provider]: false }));
+    }
+  };
+
+  const handleInstallLocalWhisper = async () => {
+    setInstalling("local_whisper");
+    const model = sttProvider === "local_whisper" ? sttModel : "tiny";
+    toast.info("Installing Local Whisper and downloading model… This may take a few minutes.", { duration: 5000 });
+    try {
+      const result = await installLocalWhisper(model);
+      if (result.success) {
+        toast.success(result.message || "Local Whisper ready. Restart VoiceForge to use it.", { duration: 8000 });
+      } else {
+        toast.error(result.message || "Installation failed");
+      }
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Installation failed");
+    } finally {
+      setInstalling(null);
+    }
+  };
+
+  const handleInstallIndicWhisper = async () => {
+    setInstalling("indic_whisper");
+    toast.info("Installing IndicWhisper and downloading model… This may take several minutes.", { duration: 5000 });
+    try {
+      const result = await installIndicWhisper();
+      if (result.success) {
+        toast.success(result.message || "IndicWhisper ready. Restart VoiceForge to use it.", { duration: 8000 });
+      } else {
+        toast.error(result.message || "Installation failed");
+      }
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Installation failed");
+    } finally {
+      setInstalling(null);
     }
   };
 
@@ -62,32 +101,53 @@ export function ApiKeysTab() {
         {PROVIDERS.map(({ key, name, type }) => (
           <div key={key} className="space-y-2">
             <Label htmlFor={key}>{name}</Label>
-            <div className="flex items-center gap-2">
-              <div className="relative flex-1">
-                <Input
-                  id={key}
-                  type={visible[key] ? "text" : "password"}
-                  value={apiKeys[key]}
-                  onChange={(e) => setApiKey(key, e.target.value)}
-                  placeholder={`Enter ${name} API key`}
-                  className="pr-10"
-                />
-                <button
-                  type="button"
-                  onClick={() => toggleVisibility(key)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                >
-                  {visible[key] ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                </button>
-              </div>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => handleTest(key, type)}
-                disabled={testing[key] || !apiKeys[key]}
-              >
-                {testing[key] ? <Loader2 className="h-4 w-4 animate-spin" /> : "Test"}
-              </Button>
+            <div className="flex items-center gap-2 flex-wrap">
+              {key !== "local_whisper" && key !== "indic_whisper" ? (
+                <>
+                  <div className="relative flex-1 min-w-[200px]">
+                    <Input
+                      id={key}
+                      type={visible[key] ? "text" : "password"}
+                      value={apiKeys[key]}
+                      onChange={(e) => setApiKey(key, e.target.value)}
+                      placeholder={`Enter ${name} API key`}
+                      className="pr-10"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => toggleVisibility(key)}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                    >
+                      {visible[key] ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  </div>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => handleTest(key, type)}
+                    disabled={testing[key] || !apiKeys[key]}
+                  >
+                    {testing[key] ? <Loader2 className="h-4 w-4 animate-spin" /> : "Test"}
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <span className="text-sm text-muted-foreground flex-1">No API key needed.</span>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={key === "local_whisper" ? handleInstallLocalWhisper : handleInstallIndicWhisper}
+                    disabled={installing !== null}
+                  >
+                    {installing === key ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Download className="h-4 w-4 mr-1" />
+                    )}
+                    {installing === key ? "Installing…" : "Download & install"}
+                  </Button>
+                </>
+              )}
               {status[key] === "valid" && <CheckCircle className="h-5 w-5 text-green-500" />}
               {status[key] === "invalid" && <XCircle className="h-5 w-5 text-red-500" />}
             </div>

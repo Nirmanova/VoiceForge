@@ -59,7 +59,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
   stopVAD: () => ipcRenderer.invoke("vad:stop"),
 
   checkForUpdates: () => ipcRenderer.invoke("updater:check"),
+  downloadUpdate: () => ipcRenderer.invoke("updater:download"),
   installUpdate: () => ipcRenderer.invoke("updater:install"),
+  getUpdateChannel: () => ipcRenderer.invoke("updater:get-channel"),
+  setUpdateChannel: (channel: "stable" | "beta") => ipcRenderer.invoke("updater:set-channel", channel),
 
   getLastContext: () => ipcRenderer.invoke("context:get-last"),
   clearContext: () => ipcRenderer.invoke("context:clear"),

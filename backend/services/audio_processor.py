@@ -41,8 +41,10 @@ try:
 except ImportError:
     NOISEREDUCE_AVAILABLE = False
 
+# STT pipeline standard: 16-bit PCM mono WAV at 16 kHz (or 44.1 kHz for some models).
 WAV_SAMPLE_RATE = 16000
 WAV_CHANNELS = 1
+WAV_SAMPLE_WIDTH = 2  # 16-bit PCM
 TARGET_LUFS = -16.0
 
 
@@ -139,14 +141,18 @@ def _high_shelf_eq(audio: "AudioSegment", gain_db: float = 3.5, cutoff_hz: int =
 # ── public API ───────────────────────────────────────────────────────
 
 def convert_to_wav(audio_path: str) -> str:
-    """Convert any supported format (webm, ogg, mp3, etc.) to WAV 16 kHz mono."""
+    """Convert any supported format (webm, ogg, mp3, etc.) to 16-bit PCM mono WAV at 16 kHz."""
     if not PYDUB_AVAILABLE:
         return audio_path
     try:
         audio = AudioSegment.from_file(audio_path)
         temp_dir = tempfile.mkdtemp()
         out_path = os.path.join(temp_dir, f"{uuid.uuid4().hex}.wav")
-        audio = audio.set_frame_rate(WAV_SAMPLE_RATE).set_channels(WAV_CHANNELS)
+        audio = (
+            audio.set_frame_rate(WAV_SAMPLE_RATE)
+            .set_channels(WAV_CHANNELS)
+            .set_sample_width(WAV_SAMPLE_WIDTH)
+        )
         audio.export(out_path, format="wav")
         return out_path
     except Exception:
@@ -163,9 +169,12 @@ def enhance_audio(audio_path: str) -> str:
     try:
         audio = AudioSegment.from_file(audio_path)
 
-        # 1. Convert to 16 kHz mono first so all subsequent processing uses
-        #    a consistent sample rate.
-        audio = audio.set_frame_rate(WAV_SAMPLE_RATE).set_channels(WAV_CHANNELS)
+        # 1. Convert to 16-bit PCM 16 kHz mono so all subsequent processing is consistent.
+        audio = (
+            audio.set_frame_rate(WAV_SAMPLE_RATE)
+            .set_channels(WAV_CHANNELS)
+            .set_sample_width(WAV_SAMPLE_WIDTH)
+        )
 
         # 2. Normalize volume to -16 LUFS so quiet recordings are amplified
         #    and loud ones are tamed before noise reduction.
@@ -180,7 +189,7 @@ def enhance_audio(audio_path: str) -> str:
 
         temp_dir = tempfile.mkdtemp()
         out_path = os.path.join(temp_dir, f"enhanced_{uuid.uuid4().hex}.wav")
-        audio.export(out_path, format="wav")
+        audio.export(out_path, format="wav")  # already 16-bit from set_sample_width above
         return out_path
     except Exception as e:
         print(f"[VoiceForge] audio enhancement failed, using original: {e}")
@@ -244,9 +253,15 @@ def remove_silence(
                 "saved_percent": saved_percent,
             }
 
+        # 16-bit PCM mono 16 kHz for STT
+        processed = (
+            processed.set_frame_rate(WAV_SAMPLE_RATE)
+            .set_channels(WAV_CHANNELS)
+            .set_sample_width(WAV_SAMPLE_WIDTH)
+        )
         temp_dir = tempfile.mkdtemp()
         out_path = os.path.join(temp_dir, f"{uuid.uuid4().hex}.wav")
-        processed.export(out_path, format="wav", parameters=["-ar", "16000", "-ac", "1"])
+        processed.export(out_path, format="wav")
 
         stats = {
             "original_duration": round(original_duration, 1),

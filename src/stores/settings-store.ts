@@ -71,6 +71,8 @@ export const useSettingsStore = create<SettingsState>()(
         gemini: "",
         groq: "",
         anthropic: "",
+        local_whisper: "",
+        indic_whisper: "",
       },
       sttProvider: "openai",
       sttModel: "whisper-1",
@@ -92,6 +94,8 @@ export const useSettingsStore = create<SettingsState>()(
       },
       advancedSettings: {
         requestTimeout: 60,
+        sttTimeout: 60,
+        llmTimeout: 30,
         enableDiarization: false,
         proxyUrl: "",
         smartPostProcessing: true,
@@ -119,7 +123,7 @@ export const useSettingsStore = create<SettingsState>()(
         const currentSecondary = get().secondarySTTProvider;
         const updates: any = { sttProvider: provider };
         if (currentSecondary === provider) {
-          const alternatives = ["sarvam", "openai", "elevenlabs", "gemini"].filter(p => p !== provider);
+          const alternatives = ["sarvam", "openai", "elevenlabs", "gemini", "groq", "local_whisper", "indic_whisper"].filter(p => p !== provider);
           updates.secondarySTTProvider = alternatives[0];
         }
         set(updates);

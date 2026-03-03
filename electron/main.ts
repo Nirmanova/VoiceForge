@@ -1,8 +1,8 @@
 import { app, BrowserWindow, session, ipcMain } from "electron";
 import * as path from "path";
 import Store from "electron-store";
-import { startBackend, waitForBackend, stopBackend } from "./backend";
-import { createTray, setMainWindowRef as setTrayMainRef, setIsRecordingRef as setTrayRecordingRef, refreshTrayRecordingState } from "./tray";
+import { startBackend, waitForBackend, stopBackend, discoverBackendPort, startBackendIfNotRunning } from "./backend";
+import { createTray, setMainWindowRef as setTrayMainRef, setIsRecordingRef as setTrayRecordingRef, setCheckForUpdatesRef, refreshTrayRecordingState } from "./tray";
 import {
   registerHotkeys,
   setMainWindowRef as setHotkeysMainRef,
@@ -158,20 +158,43 @@ app.whenReady().then(async () => {
       showBackendErrorDialog();
       return;
     }
+  } else {
+    // Backend started externally (.bat or manual): wait up to 15s for it on 8000/8001/8002
+    const skipWaitMs = 15000;
+    const skipIntervalMs = 500;
+    const skipDeadline = Date.now() + skipWaitMs;
+    let backendUp = false;
+    while (Date.now() < skipDeadline) {
+      const port = await discoverBackendPort();
+      try {
+        const res = await fetch(`http://127.0.0.1:${port}/api/health`, {
+          method: "GET",
+          signal: AbortSignal.timeout(500),
+        });
+        if (res.ok) {
+          backendUp = true;
+          break;
+        }
+      } catch {
+        // not ready yet
+      }
+      await new Promise((r) => setTimeout(r, skipIntervalMs));
+    }
+    // If still not up and we're in dev (not packaged), start the backend ourselves so "npm run dev" works without .bat
+    if (!backendUp && (await startBackendIfNotRunning())) {
+      await waitForBackend(20000);
+    }
   }
 
   await initDb();
   mainWindow = createMainWindow();
-  const pill = createPillWindow();
+  createPillWindow();
 
   setIpcMainRef(mainWindow);
   setTrayMainRef(mainWindow);
   setHotkeysMainRef(mainWindow);
   setHotkeysPillRef(() => getPillWindow());
   setUpdaterMainRef(mainWindow);
-
-  setHotkeysPillRef(() => getPillWindow());
-  setHotkeysMainRef(mainWindow);
   setHotkeysRecordingRef(getIsRecording);
   setTrayRecordingRef(getIsRecording);
   setHotkeysRecordingStateSetter((value: boolean) => {
@@ -198,6 +221,7 @@ app.whenReady().then(async () => {
 
   if (app.isPackaged) {
     setupUpdater();
+    setCheckForUpdatesRef(checkForUpdates);
   }
 
   mainWindow.show();
